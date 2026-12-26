@@ -1,0 +1,276 @@
+"""
+Public web app: each visitor brings their own API keys, and nothing is stored.
+
+Keys and CVs arrive in the request body, live in memory for one search, and are
+never logged, cached or written to disk. This module must never read API keys
+from the environment: the host's keys must not pay for visitors' searches.
+
+Run locally:
+    uvicorn web_app:app --reload
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import traceback
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator, Optional
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.formparsers import MultiPartParser
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from credentials import Credentials, MissingCredentialsError
+from cv_extraction import CVExtractionError
+from cv_parser import CVParseError, extract_text_isolated
+from job_scoring import JobScoringError
+from key_check import check_keys
+from pipeline import SearchFailedError, SearchOptions, run_search
+from profile import Profile
+from web_limits import RateLimiter, SecurityMiddleware, client_id
+
+log = logging.getLogger("job_hunter.web")
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
+MAX_KEY_CHARS = 300
+MAX_NOTES_CHARS = 1_000
+MAX_CONCURRENT_SEARCHES = 4  # each may parse a PDF in up to 256 MB
+MAX_CONCURRENT_UPLOADS = 10  # each may hold MAX_BODY_BYTES in memory
+UPLOAD_TIMEOUT_SECONDS = 60
+
+# Starlette writes uploads over 1 MB to a temporary file by default; keep CVs in memory.
+MultiPartParser.spool_max_size = MAX_BODY_BYTES
+
+search_limiter = RateLimiter(limit=20, window_seconds=3600)
+# Checks are limited too, or the site could be used to test stolen keys in bulk.
+key_check_limiter = RateLimiter(limit=20, window_seconds=3600)
+search_slots = threading.BoundedSemaphore(MAX_CONCURRENT_SEARCHES)
+upload_slots = threading.BoundedSemaphore(MAX_CONCURRENT_UPLOADS)
+
+EXPECTED_ERRORS = (MissingCredentialsError, CVParseError, CVExtractionError, SearchFailedError, JobScoringError)
+
+
+class InvalidInput(ValueError):
+    pass
+
+
+class SearchCancelled(Exception):
+    pass
+
+
+class Busy(Exception):
+    pass
+
+
+@asynccontextmanager
+async def receiving_body():
+    """Bounds how many request bodies are held at once, and for how long."""
+    if not upload_slots.acquire(blocking=False):
+        raise Busy
+    try:
+        async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
+            yield
+    finally:
+        upload_slots.release()
+
+
+def _client(request: Request) -> str:
+    # Behind a proxy this is only the visitor's address if uvicorn trusts that proxy; see README.
+    return client_id(request.client.host) if request.client else "unknown"
+
+
+def _error(message: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+def _text(data, name: str, limit: int) -> Optional[str]:
+    value = data.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise InvalidInput(f"{name} must be text.")
+    value = value.strip()
+    if len(value) > limit:
+        raise InvalidInput(f"{name} is too long.")
+    return value or None
+
+
+def _number(data, name: str, low: int, high: int) -> Optional[int]:
+    value = _text(data, name, 12)
+    if value is None:
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        raise InvalidInput(f"{name} must be a whole number.") from None
+    if not low <= number <= high:
+        raise InvalidInput(f"{name} must be between {low} and {high}.")
+    return number
+
+
+def _credentials(data) -> Credentials:
+    return Credentials(
+        **{
+            name: _text(data, name, MAX_KEY_CHARS)
+            for name in ("anthropic_key", "adzuna_app_id", "adzuna_app_key", "serpapi_key")
+        }
+    )
+
+
+def _options(data) -> SearchOptions:
+    country = _text(data, "country", 2)
+    if country and not (country.isascii() and country.isalpha() and country.islower() and len(country) == 2):
+        raise InvalidInput("country must be a two-letter code.")
+    return SearchOptions(
+        location=_text(data, "location", 100),
+        salary_min=_number(data, "salary_min", 0, 10_000_000),
+        country=country,
+        distance=_number(data, "distance", 1, 500),
+        max_results_per_title=_number(data, "max_results_per_title", 1, 20) or 10,
+    )
+
+
+def _profile(data) -> Profile:
+    excluded = _text(data, "excluded_companies", MAX_NOTES_CHARS) or ""
+    return Profile(
+        max_commute_miles=_number(data, "distance", 1, 500),
+        remote_ok=data.get("remote_ok") == "yes",
+        willing_to_relocate=data.get("willing_to_relocate") == "yes",
+        excluded_companies=[name.strip() for name in excluded.split(",") if name.strip()],
+        notes=_text(data, "notes", MAX_NOTES_CHARS),
+    )
+
+
+async def index(request: Request) -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+async def healthz(request: Request) -> PlainTextResponse:
+    return PlainTextResponse("ok")
+
+
+async def api_check_keys(request: Request) -> JSONResponse:
+    if not key_check_limiter.allow(_client(request)):
+        return _error("Too many key checks. Try again in an hour.", 429)
+    try:
+        async with receiving_body():
+            data = await request.json()
+        if not isinstance(data, dict):
+            raise InvalidInput("Expected a set of keys.")
+        credentials = _credentials(data)
+    except InvalidInput as exc:
+        return _error(str(exc), 400)
+    except ValueError:
+        return _error("Expected JSON.", 400)
+    return JSONResponse(await run_in_threadpool(check_keys, credentials))
+
+
+async def api_search(request: Request):
+    # Checked before reading the body, so a refused visitor cannot make the server hold an upload.
+    if not search_limiter.allow(_client(request)):
+        return _error("You have reached the hourly search limit. Try again later.", 429)
+    async with receiving_body(), request.form(max_files=1, max_fields=20, max_part_size=16 * 1024) as form:
+        try:
+            credentials = _credentials(form)
+            credentials.require_for_cv_search()
+            options = _options(form)
+            profile = _profile(form)
+        except (InvalidInput, MissingCredentialsError) as exc:
+            return _error(str(exc), 400)
+        cv = form.get("cv")
+        if cv is None or isinstance(cv, str):
+            return _error("Choose a CV to upload.", 400)
+        cv_bytes = await cv.read()
+    if len(cv_bytes) > MAX_UPLOAD_BYTES:
+        return _error("That upload is too large. CVs can be up to 5 MB.", 413)
+    if not cv_bytes.startswith(b"%PDF-"):
+        return _error("That file is not a PDF. Export your CV as a PDF and try again.", 400)
+
+    if not search_slots.acquire(blocking=False):
+        raise Busy
+    return StreamingResponse(
+        _start_search(cv_bytes, credentials, options, profile), media_type="application/x-ndjson"
+    )
+
+
+def _start_search(cv_bytes, credentials, options, profile) -> AsyncIterator[str]:
+    """Run the blocking search in a thread, yielding one JSON object per line as it progresses.
+
+    The caller holds a search slot; the thread gives it back when it ends.
+    """
+    loop = asyncio.get_running_loop()
+    events: asyncio.Queue = asyncio.Queue()
+    cancelled = threading.Event()
+
+    def emit(event: Optional[dict]) -> None:
+        loop.call_soon_threadsafe(events.put_nowait, event)
+
+    def progress(message: str) -> None:
+        if cancelled.is_set():
+            raise SearchCancelled  # the visitor left; stop spending their quota
+        emit({"type": "progress", "message": message})
+
+    def work() -> None:
+        try:
+            progress("Reading your CV...")
+            cv_text = extract_text_isolated(cv_bytes)
+            progress("Working out which job titles to search for...")
+            result = run_search(cv_text, credentials, options, profile=profile, progress=progress)
+            emit({
+                "type": "result",
+                "titles": result.criteria.titles,
+                "country": result.country,
+                "warnings": result.warnings,
+                "jobs": [{k: v for k, v in row.items() if k != "description"} for row in result.rows()],
+            })
+        except SearchCancelled:
+            pass
+        except EXPECTED_ERRORS as exc:
+            emit({"type": "error", "message": str(exc)})
+        except Exception as exc:
+            # Exception messages can quote CV text, so log only the type and where it happened.
+            log.error("search failed: %s\n%s", type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
+            emit({"type": "error", "message": "Something went wrong on our side. Please try again."})
+        finally:
+            search_slots.release()
+            emit(None)
+
+    async def stream() -> AsyncIterator[str]:
+        try:
+            while (event := await events.get()) is not None:
+                yield json.dumps(event) + "\n"
+        finally:
+            cancelled.set()
+
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except RuntimeError:  # the host is out of threads
+        search_slots.release()
+        raise Busy from None
+    return stream()
+
+
+app = Starlette(
+    routes=[
+        Route("/", index),
+        Route("/healthz", healthz),
+        Route("/api/check-keys", api_check_keys, methods=["POST"]),
+        Route("/api/search", api_search, methods=["POST"]),
+        Mount("/static", StaticFiles(directory=STATIC_DIR)),
+    ],
+    exception_handlers={
+        Busy: lambda request, exc: _error("The site is busy right now. Try again in a minute.", 503),
+        TimeoutError: lambda request, exc: _error("The upload took too long. Please try again.", 408),
+    },
+    middleware=[Middleware(SecurityMiddleware, max_body=MAX_BODY_BYTES)],
+)

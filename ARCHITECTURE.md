@@ -21,9 +21,9 @@ cv_extraction.extract_job_criteria()     Claude call #1 (Haiku). CV text → tit
   │                                       suggested_location, suggested_country,
   │                                       suggested_salary_min. Cached by cv_hash.
   ▼
-find_jobs.py orchestrator
+pipeline.run_search()
   │  resolve location/salary/country/distance: CLI flag > profile.json > CV suggestion > default
-  │  for each enabled source (Adzuna always; Google Jobs if SERPAPI_API_KEY set,
+  │  for each source with keys supplied (Adzuna and/or Google Jobs, the latter
   │  capped to the top GOOGLE_JOBS_MAX_TITLES titles):
   │    for each title: source.search(title, salary_min, location, max_results, distance)
   │  dedupe() by (source, id)
@@ -36,7 +36,13 @@ job_scoring.score_jobs()                 Claude call #2 (Haiku), only if --score
 table / JSON output
 ```
 
-`mcp_server.py` wraps the same orchestration logic as two MCP tools (`search_adzuna_jobs`, `find_jobs_from_cv`) rather than reimplementing it — it imports and calls the same functions `find_jobs.py`'s CLI does.
+`find_jobs.py` (CLI) and `mcp_server.py` (MCP tools `search_adzuna_jobs`, `find_jobs_from_cv`) are thin wrappers around `pipeline.run_search()`.
+
+## Credentials
+
+`run_search()` takes a `Credentials` object and never reads the environment, `profile.json` or the disk cache on its own. Only the two single-user entry points call `Credentials.from_env()` and turn the cache on. A hosted, multi-user entry point must build `Credentials` from each request and leave `use_cache` off, because the cache stores CV-derived data on shared disk.
+
+Adzuna and SerpApi take their keys in the query string, so a raw `requests` exception contains the key. Both clients replace those exceptions, and redact keys from error bodies, before anything can be logged or shown.
 
 ## Components
 
@@ -51,7 +57,12 @@ table / JSON output
 | `setup_profile.py` | One-time interactive Q&A that writes `profile.json` | No |
 | `cache.py` | Hash-keyed disk cache for CV criteria and job scores | No |
 | `html_report.py` | Renders listings (scored or not) into one self-contained, sortable/filterable HTML file | No |
-| `find_jobs.py` | Orchestrates everything above: resolves precedence, runs multi-source search, dedupes, caches, scores, prints | Calls into the above |
+| `credentials.py` | One person's API keys, plus redaction of keys from error text | No |
+| `pipeline.py` | Orchestrates everything above: resolves precedence, runs multi-source search, dedupes, caches, scores | Calls into the above |
+| `find_jobs.py` | CLI over `pipeline.py`: arguments, printing, report output | Calls into the above |
+| `web_app.py` + `static/` | Public web app over `pipeline.py`, with visitors' own keys; streams progress as one JSON object per line | Calls into the above |
+| `web_limits.py` | Security headers, upload size limit and per-visitor rate limits for the web app | No |
+| `key_check.py` | Tests each supplied key with a free or minimal call | Lists models only (free) |
 | `mcp_server.py` | Exposes the same orchestration as two MCP tools | Calls into the above |
 
 ## What costs Claude credits
@@ -74,7 +85,7 @@ A typical `--score` run (a few dozen new jobs) costs a couple of cents in Claude
 Two independent caches, both in `.cache/` (gitignored), both bypassable with `--no-cache`:
 
 1. **CV criteria cache** (`.cache/cv_criteria/<sha256(cv_text)>.json`) — the extraction step is deterministic-ish given the same CV bytes, so there's no reason to re-parse the PDF or re-call Claude on every run of the same CV. Cache key is the CV's own content hash, so editing the CV automatically invalidates it — no manual cache-busting needed.
-2. **Job score cache** (`.cache/scores/<cv_hash>.json`, keyed internally by `"source:job_id"`) — this is the higher-value cache. The same postings reappear across daily runs (a listing stays live for days/weeks), so re-scoring a job you've already seen wastes a call for no new information. `find_jobs.py` splits each run's listings into "already scored" (read from cache) and "new" (sent to Claude), and only new ones cost anything. As a side effect this doubles as a natural "what's new since last run" signal, which is really what a job-alert tool should be surfacing rather than re-showing the same shortlist every day.
+2. **Job score cache** (`.cache/scores/<cv_hash>.json`, keyed internally by `"source:job_id"`) — this is the higher-value cache. The same postings reappear across daily runs (a listing stays live for days/weeks), so re-scoring a job you've already seen wastes a call for no new information. `pipeline.py` splits each run's listings into "already scored" (read from cache) and "new" (sent to Claude), and only new ones cost anything. As a side effect this doubles as a natural "what's new since last run" signal, which is really what a job-alert tool should be surfacing rather than re-showing the same shortlist every day.
 
 Corrupt or missing cache files are treated as a plain miss (`cache.py`'s `_read_json` swallows `JSONDecodeError`/`OSError`) — caching is an optimization, never a correctness requirement, so a bad cache file should never crash a run.
 
@@ -91,17 +102,17 @@ Confirmed empirically (live API test against Adzuna, `gb`, "Enterprise Architect
 | 50 | 5 |
 | 80 | 54 (starts including London) |
 
-So `distance` is a real radius parameter, in **miles**, measured **as the crow flies** (not drive/transit time — modeling actual commute time would need a separate API like Google's Distance Matrix, which is a bigger addition not built here). `find_jobs.py` defaults to `DEFAULT_DISTANCE_MILES = 25` when neither `--distance` nor a profile `max_commute_miles` is set, rather than leaving it unset.
+So `distance` is a real radius parameter, in **miles**, measured **as the crow flies** (not drive/transit time — modeling actual commute time would need a separate API like Google's Distance Matrix, which is a bigger addition not built here). `pipeline.py` defaults to `DEFAULT_DISTANCE_MILES = 25` when neither `--distance` nor a profile `max_commute_miles` is set, rather than leaving it unset.
 
 Google Jobs' equivalent, `lrad`, is in **kilometers**, not miles — see the Google Jobs entry below for the conversion.
 
 ## Job sources
 
-`find_jobs.py` defines a small `JobSource` protocol (`search(title, salary_min, location, max_results, distance=None) -> list[JobListing]`) implemented by `AdzunaSource` and `GoogleJobsSource`. Each wraps its module's `search_jobs()` function and produces the same shared `JobListing` shape. Google Jobs is opt-in — only added to the source list if `SERPAPI_API_KEY` is set, so the app works identically to before if you never get a key.
+`pipeline.py` defines a small `JobSource` protocol (`search(title, salary_min, location, max_results, distance=None) -> list[JobListing]`) implemented by `AdzunaSource` and `GoogleJobsSource`. Each wraps its module's `search_jobs()` function and produces the same shared `JobListing` shape. A source is only used when its keys are supplied (`build_sources()`), and any one source is enough.
 
-Dedup (`find_jobs.dedupe()`) and scoring correlation both key on `(source, id)` rather than bare `id`, since IDs from different sources can coincidentally collide — see the scoring-correlation gotcha above for how this interacts with Google Jobs' very different ID shape.
+Dedup (`pipeline.dedupe()`) and scoring correlation both key on `(source, id)` rather than bare `id`, since IDs from different sources can coincidentally collide — see the scoring-correlation gotcha above for how this interacts with Google Jobs' very different ID shape.
 
-Adding another source is a matter of writing one more module with a `search_jobs()`-shaped function and one more thin `XSource` wrapper class in `find_jobs.py` — no changes needed to dedup or caching. If the new source has a much smaller quota than Adzuna's (like Google Jobs does), give it the same `titles_for_source()` treatment rather than letting it loop over every CV-derived title.
+Adding another source is a matter of writing one more module with a `search_jobs()`-shaped function and one more thin `XSource` wrapper class in `pipeline.py`, enabled in `build_sources()` — no changes needed to dedup or caching. If the new source has a much smaller quota than Adzuna's (like Google Jobs does), give it the same `titles_for_source()` treatment rather than letting it loop over every CV-derived title.
 
 ### Adzuna
 
@@ -113,11 +124,11 @@ Aggregates across many underlying boards (LinkedIn, Indeed, ZipRecruiter, compan
 
 Two real constraints, both handled deliberately rather than ignored:
 - **No structured salary field.** Google Jobs doesn't reliably expose parsed salary data the way Adzuna does, so `JobListing.salary_min`/`salary_max` are always `None` for this source. `salary_min` filtering is applied client-side in `GoogleJobsSource.search()` (jobs with no salary data pass through rather than being excluded, since "unknown" isn't the same as "too low").
-- **Quota is far more limited than Adzuna's free tier**, and metered per page fetched, not per app-level "search." `find_jobs.py`'s `GOOGLE_JOBS_MAX_TITLES` exists as a single, deliberately-tunable safety ceiling on how many CV-derived titles get searched through this source — but it's set well above `cv_extraction.MAX_TITLES` (50 vs. 15), so on an actual run it never bites; the "capped to top N titles" log line only appears when it would genuinely apply. Whether to tighten it back down is a per-user call depending on your own SerpApi plan size, not something to guess a "safe" default for. This cap is applied via `titles_for_source()`, a small pure function kept separate from the main search loop so it's independently testable rather than an inline `if isinstance(...)` buried in `main()`.
+- **Quota is far more limited than Adzuna's free tier**, and metered per page fetched, not per app-level "search." `pipeline.py`'s `GOOGLE_JOBS_MAX_TITLES` exists as a single, deliberately-tunable safety ceiling on how many CV-derived titles get searched through this source — but it's set well above `cv_extraction.MAX_TITLES` (50 vs. 15), so on an actual run it never bites; the "capped to top N titles" log line only appears when it would genuinely apply. Whether to tighten it back down is a per-user call depending on your own SerpApi plan size, not something to guess a "safe" default for. This cap is applied via `titles_for_source()`, a small pure function kept separate from the main search loop so it's independently testable rather than an inline `if isinstance(...)` buried in `main()`.
 - **`max_results` defaults to 100** (`MAX_PAGES` × `RESULTS_PER_PAGE`, i.e. the actual pagination ceiling, not an arbitrarily smaller number) — `find_jobs.py`/`mcp_server.py` still pass their own `max_results_per_title` explicitly on every call regardless, so this only matters when calling `google_jobs_search.py` directly (its CLI or as a library).
 - **`lrad`, not `distance`.** SerpApi's radius parameter is in kilometers, not miles like Adzuna — `google_jobs_search.py` converts the app's mile-based `distance` value internally so the CLI surface stays consistent across both sources.
 
-**Gotcha (fixed): `location` must be a canonical string, not arbitrary free text.** The `google_jobs` engine 400s on location strings that don't exactly match one of Google's known locations — e.g. `"Cheltenham, Gloucestershire"` (a perfectly normal CV-derived location) was rejected outright, while the bare city `"Cheltenham"` resolves fine. Since `location` is usually either CV-derived text or a profile/CLI value with no guarantee it's in Google's exact format, `google_jobs_search.py` now resolves it through SerpApi's separate, free **Locations API** (`serpapi.com/locations.json`, no `api_key`/credits required) before searching: try the full string, then just the first comma-separated segment (usually the city name alone), and if neither matches, drop the `location` param entirely rather than send a string already known to fail. Resolution is memoized in-process (`functools.lru_cache`) since the same location repeats across every title in a run. Tests must clear that cache between cases (`_resolve_location.cache_clear()`) or results leak across tests.
+**Gotcha (fixed): `location` must be a canonical string, not arbitrary free text.** The `google_jobs` engine 400s on location strings that don't exactly match one of Google's known locations — e.g. `"Cheltenham, Gloucestershire"` (a perfectly normal CV-derived location) was rejected outright, while the bare city `"Cheltenham"` resolves fine. Since `location` is usually either CV-derived text or a profile/CLI value with no guarantee it's in Google's exact format, `google_jobs_search.py` now resolves it through SerpApi's separate, free **Locations API** (`serpapi.com/locations.json`, no `api_key`/credits required) before searching: try the full string, then just the first comma-separated segment (usually the city name alone), and if neither matches, drop the `location` param entirely rather than send a string already known to fail. Each `GoogleJobsSource` keeps its own lookup cache, since the same location repeats across every title in a run. It is deliberately not process-wide: locations can come from a CV, and the web app must not keep them after a search.
 
 ### Removed: Reed
 
@@ -130,7 +141,7 @@ A Reed integration was built and later removed. It went through a third-party Ra
 Structured fields over a fully freeform prompt, deliberately: a fixed `max_commute_miles` reliably maps onto the `distance` API parameter every time, whereas parsing "I don't want to travel too far" out of freeform text each run would be unreliable and wasteful (another Claude call, on every run, just to re-derive something that doesn't change between runs). The one open `notes` field is the pressure valve for anything the structured fields don't capture — it gets folded into whichever LLM prompt can act on it, as qualitative context rather than something machine-parsed.
 
 The profile feeds three different downstream consumers:
-- **Search parameters** (`distance`, `salary_min` override, `excluded_companies` post-filter) — deterministic, applied in `find_jobs.py` before any listings are fetched or after dedup, no LLM involved.
+- **Search parameters** (`distance`, `salary_min` override, `excluded_companies` post-filter) — deterministic, applied in `pipeline.py` before any listings are fetched or after dedup, no LLM involved.
 - **Title extraction** (`cv_extraction.extract_job_criteria(..., notes=profile.notes)`) — `notes` is passed alongside the CV text so Claude can broaden title selection beyond what's literally on the CV (e.g. "keen to leverage my CFA designation" pulls in finance-adjacent titles the CV itself never mentions). **This was missing in the first version** — `notes` only reached the scoring step, so a note asking for broader/different titles had no effect on what was actually searched, only on how already-fetched results were scored. Titles are generated once per CV+notes combination, so this only costs one extra call, not one per search.
 - **Scoring prompt** (`job_scoring._preferences_block()`) — the same commute/remote/relocate/notes fields are also described to Claude during scoring, so a CV-perfect match that's on-site-only and two hours away can be scored down accordingly.
 

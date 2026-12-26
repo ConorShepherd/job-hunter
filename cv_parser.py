@@ -1,22 +1,80 @@
 """Extract plain text from a CV PDF."""
 from __future__ import annotations
 
+import io
+import subprocess
+import sys
+from pathlib import Path
+from typing import BinaryIO, Optional, Union
+
 from pypdf import PdfReader
+
+ISOLATED_TIMEOUT_SECONDS = 20
+ISOLATED_MAX_CHARS = 40_000  # about 15 dense pages; the CV is re-sent to Claude with every scoring batch
+ISOLATED_MEMORY_BYTES = 256 * 1024 * 1024
 
 
 class CVParseError(RuntimeError):
     pass
 
 
-def extract_text(pdf_path: str) -> str:
+def extract_text(pdf: Union[str, BinaryIO], max_chars: Optional[int] = None) -> str:
+    name = f"'{pdf}'" if isinstance(pdf, str) else "the file"
     try:
-        reader = PdfReader(pdf_path)
+        reader = PdfReader(pdf)
     except Exception as exc:
-        raise CVParseError(f"Could not open '{pdf_path}' as a PDF: {exc}") from exc
+        raise CVParseError(f"Could not open {name} as a PDF: {exc}") from exc
 
-    text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+    pages: list[str] = []
+    length = 0
+    for page in reader.pages:
+        pages.append(page.extract_text() or "")
+        length += len(pages[-1])
+        if max_chars is not None and length > max_chars:
+            raise CVParseError("That CV is too long. Try a version under about 15 pages.")
+    text = "\n".join(pages).strip()
     if not text:
-        raise CVParseError(
-            f"No extractable text found in '{pdf_path}' (it may be a scanned/image-only PDF)."
-        )
+        raise CVParseError(f"No extractable text found in {name} (it may be a scanned/image-only PDF).")
     return text
+
+
+def extract_text_isolated(pdf_bytes: bytes) -> str:
+    """Parse a stranger's PDF in a separate, limited process.
+
+    A crafted PDF can take unbounded time or memory, and a thread cannot be
+    stopped, so a server must not parse uploads in its own process. The length
+    limit applies inside the child, before the text reaches this process.
+    """
+    try:
+        done = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve())],
+            input=pdf_bytes,
+            capture_output=True,
+            timeout=ISOLATED_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise CVParseError("That PDF took too long to read. Try exporting it again as a simpler PDF.") from None
+    if done.returncode == 2:
+        raise CVParseError(done.stderr.decode("utf-8", "replace").strip())
+    if done.returncode != 0:
+        raise CVParseError("That PDF could not be read. Try exporting it again.")
+    return done.stdout.decode("utf-8", "replace")
+
+
+def _isolated_main() -> None:
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (ISOLATED_MEMORY_BYTES, ISOLATED_MEMORY_BYTES))
+    except (ImportError, ValueError, OSError):
+        pass  # not available on Windows or macOS; the time limit still applies
+    try:
+        text = extract_text(io.BytesIO(sys.stdin.buffer.read()), max_chars=ISOLATED_MAX_CHARS)
+    except CVParseError as exc:
+        sys.stderr.write(str(exc)[:500])
+        sys.exit(2)
+    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    _isolated_main()

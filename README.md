@@ -13,9 +13,9 @@ cp .env.example .env
 
 Fill in `.env`:
 
-- `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` — free at [developer.adzuna.com](https://developer.adzuna.com/)
+- `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` — free at [developer.adzuna.com](https://developer.adzuna.com/). CV search needs at least one job board, so these are optional if you set `SERPAPI_API_KEY`.
 - `ANTHROPIC_API_KEY` — from [console.anthropic.com](https://console.anthropic.com) (Settings → API Keys). This is a separate, pay-as-you-go product from a Claude Pro/Max subscription.
-- `SERPAPI_API_KEY` — optional. From [serpapi.com](https://serpapi.com) (paid; small free tier). Adds Google Jobs, which aggregates many underlying boards in one query. Only your top few CV-derived titles are searched through this source (`GOOGLE_JOBS_MAX_TITLES` in `find_jobs.py`) to protect the quota — see ARCHITECTURE.md.
+- `SERPAPI_API_KEY` — optional. From [serpapi.com](https://serpapi.com) (paid; small free tier). Adds Google Jobs, which aggregates many underlying boards in one query. Only your top few CV-derived titles are searched through this source (`GOOGLE_JOBS_MAX_TITLES` in `pipeline.py`) to protect the quota — see ARCHITECTURE.md.
 
 Optionally set up a saved profile (commute radius, salary floor, excluded companies):
 
@@ -36,7 +36,7 @@ python google_jobs_search.py --title "data engineer" --location London --distanc
 
 ### CV-driven search
 
-Give it a CV PDF instead of a title. Claude infers candidate search titles, a suggested location, country, and salary floor from the CV; each title is searched against every enabled source (Adzuna, plus Google Jobs if `SERPAPI_API_KEY` is set — capped to your top few titles) and the results are deduped.
+Give it a CV PDF instead of a title. Claude infers candidate search titles, a suggested location, country, and salary floor from the CV; each title is searched against every source you have keys for (Adzuna and/or Google Jobs — the latter capped to your top few titles) and the results are deduped.
 
 ```bash
 python find_jobs.py --cv resume.pdf
@@ -60,6 +60,21 @@ python find_jobs.py --cv resume.pdf --score --html --html-output my_matches.html
 ```
 
 Open the file in any browser — no server, no dependencies.
+
+## Web app
+
+`web_app.py` is a public version for other people. Each visitor enters their own API keys in the page. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores the keys in your `.env`.
+
+```bash
+uvicorn web_app:app --reload     # then open http://localhost:8000
+```
+
+To host it, build the `Dockerfile` on any service that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
+
+- **Always serve it over HTTPS.** Visitors send API keys to it.
+- **Run one instance, with at least 2 GB of memory.** Rate limits are kept in memory, and each of the 4 simultaneous searches can use up to 256 MB while it reads a CV.
+- **Tell it about the proxy.** Hosting services put a proxy in front, so set `FORWARDED_ALLOW_IPS` to that proxy's addresses or ranges. Otherwise all visitors share one rate limit. Never use `*`: it lets visitors fake their address and avoid the limits.
+- **Turn off request-body logging** in the host's proxy or monitoring tools, if they have it.
 
 ## MCP server
 

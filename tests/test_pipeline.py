@@ -1,17 +1,25 @@
 from unittest.mock import Mock
 
-from adzuna_search import JobListing
-from find_jobs import (
+import pytest
+
+from adzuna_search import AdzunaError, JobListing
+from credentials import Credentials
+from cv_extraction import JobCriteria
+from job_scoring import ScoredJob
+from pipeline import (
     DEFAULT_DISTANCE_MILES,
     GOOGLE_JOBS_MAX_TITLES,
     AdzunaSource,
     GoogleJobsSource,
+    SearchFailedError,
+    SearchOptions,
     dedupe,
     filter_excluded_companies,
     resolve_country,
     resolve_distance,
     resolve_location,
     resolve_salary_min,
+    run_search,
     titles_for_source,
 )
 
@@ -138,10 +146,88 @@ def test_google_jobs_source_filters_by_salary_min_client_side(monkeypatch):
         JobListing(title="C", company="Acme", location="X", salary_min=None, salary_max=None,
                    created="", url="u3", description="", id="3", source="google_jobs"),
     ]
-    monkeypatch.setattr("find_jobs.google_jobs_search_jobs", lambda *a, **kw: jobs)
+    monkeypatch.setattr("pipeline.google_jobs_search_jobs", lambda *a, **kw: jobs)
 
     source = GoogleJobsSource("fake-key")
     result = source.search("engineer", 50000, "London", 10)
 
     # keeps the job above the floor and the job with unknown salary; drops the one below
     assert {j.id for j in result} == {"1", "3"}
+
+
+CRITERIA = JobCriteria(titles=["Engineer"], suggested_location=None, suggested_country="gb", suggested_salary_min=None)
+
+
+def _patch_claude(monkeypatch, keys_seen):
+    def extract(cv_text, api_key, notes=None):
+        keys_seen.append(api_key)
+        return CRITERIA
+
+    def score(cv_text, listings, api_key, profile=None):
+        keys_seen.append(api_key)
+        return [ScoredJob(job=job, score=int(job.id), rationale="r") for job in listings]
+
+    monkeypatch.setattr("pipeline.extract_job_criteria", extract)
+    monkeypatch.setattr("pipeline.score_jobs", score)
+
+
+def test_run_search_uses_only_the_keys_it_is_given(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "owner-key")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "owner-key")
+    monkeypatch.setenv("SERPAPI_API_KEY", "owner-key")
+    keys_seen = []
+    _patch_claude(monkeypatch, keys_seen)
+
+    def adzuna(app_id, app_key, title, **kwargs):
+        keys_seen.extend([app_id, app_key])
+        return [_job("1"), _job("2")]
+
+    monkeypatch.setattr("pipeline.search_jobs", adzuna)
+
+    for person in ("ann", "bob"):
+        keys_seen.clear()
+        result = run_search("cv", Credentials(person, person, person), SearchOptions())
+        assert set(keys_seen) == {person}
+        assert [row["score"] for row in result.rows()] == [2, 1]
+
+
+def test_run_search_writes_nothing_to_disk_by_default(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    _patch_claude(monkeypatch, [])
+    monkeypatch.setattr("pipeline.search_jobs", lambda *a, **kw: [_job("1")])
+
+    run_search("cv", Credentials("a", "b", "c"), SearchOptions())
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_run_search_reuses_cached_scores_when_asked(monkeypatch, tmp_path):
+    monkeypatch.setattr("cache.CRITERIA_DIR", str(tmp_path / "criteria"))
+    monkeypatch.setattr("cache.SCORES_DIR", str(tmp_path / "scores"))
+    keys_seen = []
+    _patch_claude(monkeypatch, keys_seen)
+    monkeypatch.setattr("pipeline.search_jobs", lambda *a, **kw: [_job("1")])
+
+    first = run_search("cv", Credentials("a", "b", "c"), SearchOptions(), use_cache=True)
+    keys_seen.clear()
+    second = run_search("cv", Credentials("a", "b", "c"), SearchOptions(), use_cache=True)
+
+    assert keys_seen == []
+    assert second.rows() == first.rows()
+
+
+def test_run_search_works_with_only_google_jobs(monkeypatch):
+    _patch_claude(monkeypatch, [])
+    monkeypatch.setattr("pipeline.google_jobs_search_jobs", lambda *a, **kw: [_job("1", source="google_jobs")])
+
+    result = run_search("cv", Credentials("a", serpapi_key="s"), SearchOptions(score=False))
+
+    assert [job.source for job in result.listings] == ["google_jobs"]
+
+
+def test_run_search_raises_when_every_search_fails(monkeypatch):
+    _patch_claude(monkeypatch, [])
+    monkeypatch.setattr("pipeline.search_jobs", Mock(side_effect=AdzunaError("bad key")))
+
+    with pytest.raises(SearchFailedError, match="bad key"):
+        run_search("cv", Credentials("a", "b", "c"), SearchOptions())

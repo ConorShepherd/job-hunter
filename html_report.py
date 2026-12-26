@@ -13,17 +13,22 @@ def _format_salary(row: dict) -> str:
     return f"{lo_str} - {hi_str}"
 
 
+def _safe_url(url: str) -> str:
+    """Listing URLs are third-party data; only let real web links become clickable."""
+    return url if url.lower().startswith(("https://", "http://")) else ""
+
+
 def _row_html(row: dict, show_score: bool) -> str:
     title = html_lib.escape(row.get("title", ""))
     company = html_lib.escape(row.get("company", ""))
     location = html_lib.escape(row.get("location", ""))
     source = html_lib.escape(row.get("source", ""))
-    url = html_lib.escape(row.get("url", ""), quote=True)
+    url = html_lib.escape(_safe_url(row.get("url") or ""), quote=True)
     posted = html_lib.escape((row.get("created") or "")[:10])
     salary = html_lib.escape(_format_salary(row))
     rationale = row.get("rationale")
 
-    title_cell = f'<a href="{url}" target="_blank" rel="noopener">{title}</a>'
+    title_cell = f'<a href="{url}" target="_blank" rel="noopener">{title}</a>' if url else title
     if rationale:
         title_cell += f'<div class="rationale">{html_lib.escape(rationale)}</div>'
 

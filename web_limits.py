@@ -1,0 +1,109 @@
+"""ASGI middleware and limits that make the web app safe to expose publicly."""
+from __future__ import annotations
+
+import ipaddress
+import time
+from collections import defaultdict, deque
+from typing import Callable
+
+SECURITY_HEADERS = {
+    # The page can hold API keys, so nothing but its own files may run or be contacted.
+    "content-security-policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "strict-transport-security": "max-age=31536000",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "cross-origin-opener-policy": "same-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+class BodyTooLarge(Exception):
+    pass
+
+
+class SecurityMiddleware:
+    """Adds the security headers and stops reading a request body past `max_body` bytes."""
+
+    def __init__(self, app, max_body: int):
+        self.app = app
+        self.max_body = max_body
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_body:
+                    raise BodyTooLarge
+            return message
+
+        async def secured_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                headers = [(k.encode(), v.encode()) for k, v in SECURITY_HEADERS.items()]
+                if scope["path"].startswith("/api/"):
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": [*message["headers"], *headers]}
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, secured_send)
+        except BodyTooLarge:
+            if started:
+                raise
+            body = b'{"error": "That upload is too large. CVs can be up to 5 MB."}'
+            await secured_send({
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [(b"content-type", b"application/json"), (b"connection", b"close")],
+            })
+            await send({"type": "http.response.body", "body": body})
+
+
+def client_id(address: str) -> str:
+    """The identity to rate limit. One IPv6 customer controls at least a whole /64, so count it as one."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network((ip, 64), strict=False))
+    return str(ip)
+
+
+class RateLimiter:
+    """Allows `limit` calls per client in a sliding window. In memory, so run a single worker."""
+
+    def __init__(self, limit: int, window_seconds: float, clock: Callable[[], float] = time.monotonic):
+        self.limit = limit
+        self.window = window_seconds
+        self.clock = clock
+        self._calls: dict[str, deque] = defaultdict(deque)
+
+    def allow(self, client: str) -> bool:
+        now = self.clock()
+        for known in list(self._calls):
+            calls = self._calls[known]
+            while calls and calls[0] <= now - self.window:
+                calls.popleft()
+            if not calls:
+                del self._calls[known]
+        if len(self._calls[client]) >= self.limit:
+            return False
+        self._calls[client].append(now)
+        return True
