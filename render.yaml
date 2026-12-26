@@ -11,3 +11,7 @@ services:
     envVars:
       - key: CLIENT_IP_HEADER
         value: CF-Connecting-IP # Render's public traffic arrives through Cloudflare
+      - key: ADZUNA_APP_ID # optional, shared by all visitors; set in the dashboard
+        sync: false
+      - key: ADZUNA_APP_KEY
+        sync: false

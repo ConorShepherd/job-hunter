@@ -61,6 +61,7 @@ button:disabled { opacity: .55; cursor: default; }
 .seen, .seen .score, .seen a { color: var(--muted); }
 #new-count { margin: 4px 0; font-weight: 600; }
 #new-count:empty { display: none; }
+.adzuna { display: inline-flex; align-items: center; justify-content: center; min-width: 124px; min-height: 28px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; font-weight: 600; }
 .meta { color: var(--muted); font-size: 14px; }
 footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 footer button.link { min-height: 0; font-size: inherit; }

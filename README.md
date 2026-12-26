@@ -63,7 +63,9 @@ Open the file in any browser — no server, no dependencies.
 
 ## Web app
 
-`web_app.py` is a public version for other people. Each visitor enters their own Anthropic and SerpApi keys in the page, and it searches Google Jobs only. Adzuna's terms don't cover a shared site like this one. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores the keys in your `.env`.
+`web_app.py` is a public version for other people. Each visitor enters their own Anthropic and SerpApi keys in the page, and it searches Google Jobs. It also searches Adzuna if the server has `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` set, which adds Australia, New Zealand and Poland. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores every other key in the server's environment.
+
+All visitors share the Adzuna key, so the app caps its use per day, in total and per visitor (`adzuna_quota` in `web_app.py`). [Adzuna's terms](https://developer.adzuna.com/docs/terms_of_service) allow this on a free, public site as long as each of its listings carries the Adzuna label and link.
 
 ```bash
 uvicorn web_app:app --reload     # then open http://localhost:8000
@@ -75,7 +77,7 @@ uvicorn web_app:app --reload     # then open http://localhost:8000
 
 A static host such as GitHub Pages can't run it: SerpApi blocks requests made directly from a browser, so a server has to pass them on.
 
-To use another service, build the `Dockerfile` anywhere that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
+To use another service, build the `Dockerfile` anywhere that runs containers and provides HTTPS. It listens on `PORT` (8080 by default). The Adzuna key is its only secret, and is optional. Set it in the host's dashboard, never in this repository.
 
 - **Always serve it over HTTPS.** Visitors send API keys to it.
 - **Run one instance, with at least 512 MB of memory.** Rate limits are kept in memory, and reading a CV can use up to 256 MB.

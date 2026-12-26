@@ -12,10 +12,11 @@ import web_app
 from adzuna_search import JobListing
 from cv_extraction import JobCriteria
 from cv_parser import CVParseError, extract_text_isolated
-from google_jobs_search import SUPPORTED_COUNTRIES
+from adzuna_search import SUPPORTED_COUNTRIES as ADZUNA_COUNTRIES
+from google_jobs_search import SUPPORTED_COUNTRIES as GOOGLE_COUNTRIES
 from job_scoring import ScoredJob
 from pipeline import SearchFailedError, SearchResult
-from web_limits import ConcurrencyLimiter, RateLimiter, client_id
+from web_limits import ConcurrencyLimiter, RateLimiter, SharedQuota, client_id
 
 KEYS = {"anthropic_key": "ann-anthropic", "serpapi_key": "ann-serpapi"}
 PDF = b"%PDF-1.4 fake"
@@ -44,12 +45,15 @@ def _result():
 
 def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
-    monkeypatch.setenv("ADZUNA_APP_ID", "host-key")
-    monkeypatch.setenv("ADZUNA_APP_KEY", "host-key")
+    monkeypatch.setenv("SERPAPI_API_KEY", "host-key")
+    monkeypatch.setenv("ADZUNA_APP_ID", "host-adzuna-id")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "host-adzuna-key")
+    monkeypatch.setattr(web_app, "adzuna_quota", SharedQuota(1, 1))
     seen = {}
 
-    def run_search(cv_text, credentials, options, profile, progress, use_cache=False):
+    def run_search(cv_text, credentials, options, profile, progress, adzuna_allow, use_cache=False):
         seen.update(credentials=credentials, options=options, profile=profile, use_cache=use_cache)
+        seen["allowed"] = [adzuna_allow(), adzuna_allow()]
         progress("working")
         return _result()
 
@@ -59,14 +63,16 @@ def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
 
     assert seen["credentials"].anthropic_key == "ann-anthropic"
     assert seen["credentials"].serpapi_key == "ann-serpapi"
-    assert not seen["credentials"].has_adzuna
+    assert seen["credentials"].adzuna_app_id == "host-adzuna-id"  # the shared key, never the visitor's
+    assert seen["credentials"].adzuna_app_key == "host-adzuna-key"
+    assert seen["allowed"] == [True, False]
     assert seen["options"].country == "gb"
     assert seen["profile"].max_commute_miles == 40
     assert seen["profile"].excluded_companies == ["Foo", "Bar"]
     assert seen["use_cache"] is False
     assert events[-1]["type"] == "result"
     assert events[-1]["jobs"][0]["score"] == 90
-    assert "ann-" not in response.text
+    assert "ann-" not in response.text and "host-" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -144,6 +150,15 @@ def test_rate_limiter_forgets_old_calls():
     assert limiter.allow("b")
     now[0] = 11
     assert limiter.allow("a")
+
+
+def test_shared_quota_caps_each_client_and_the_total():
+    now = [0.0]
+    quota = SharedQuota(total=3, per_client=2, clock=lambda: now[0])
+    assert [quota.allow("a") for _ in range(3)] == [True, True, False]
+    assert [quota.allow("b") for _ in range(2)] == [True, False]
+    now[0] = 86401
+    assert quota.allow("b")
 
 
 def test_isolated_parser_reports_unreadable_and_scanned_pdfs():
@@ -241,7 +256,7 @@ def test_visitors_are_told_apart_by_the_configured_header(client, monkeypatch):
 def test_page_offers_exactly_the_supported_countries():
     script = (web_app.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     block = script.split("const COUNTRIES = (")[1].split(")")[0]
-    assert set(re.findall(r"\b[a-z]{2}\b", block)) == SUPPORTED_COUNTRIES - {"uk"}
+    assert set(re.findall(r"\b[a-z]{2}\b", block)) == (GOOGLE_COUNTRIES | ADZUNA_COUNTRIES) - {"uk"}
 
 
 def test_concurrency_limiter_caps_each_client_and_the_total():

@@ -27,7 +27,7 @@
 
     <section aria-labelledby="keys-heading">
       <h2 id="keys-heading">Your API keys</h2>
-      <p>Searches run on your own accounts, so you need a key for each of these services.</p>
+      <p>Searches run on your own accounts, so you need a key for each of these services. Adzuna is searched too, with no key from you.</p>
 
       <div class="field">
         <label for="anthropic_key">Anthropic key</label>
@@ -61,7 +61,7 @@
         <div class="field">
           <label for="country">Country</label>
           <select id="country" name="country"><option value="">From your CV</option></select>
-          <p class="hint">Google Jobs does not cover Australia or New Zealand.</p>
+          <p class="hint">Australia, New Zealand and Poland are searched on Adzuna only. If you pick a country other than your own, also tick that you would relocate.</p>
         </div>
         <div class="field">
           <label for="distance">Furthest commute, in miles</label>
@@ -126,7 +126,7 @@
     <h2>What happens to your data</h2>
     <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
     <p>After each search, the title, company and location of every job found are saved in your browser, so the next search can show which jobs are new. This list is not sent to the server. <button type="button" id="forget-seen" class="link" hidden>Forget jobs I've seen</button> <span id="forget-seen-done" role="status"></span></p>
-    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to SerpApi, which searches Google Jobs. Their own privacy policies apply.</p>
+    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to SerpApi, which searches Google Jobs, and to Adzuna in the countries it covers. Their own privacy policies apply.</p>
   </footer>
 </main>
 </body>

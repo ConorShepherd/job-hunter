@@ -134,3 +134,14 @@ def test_search_jobs_raises_on_other_error(monkeypatch):
 
     with pytest.raises(AdzunaError, match="500"):
         search_jobs("id", "key", "engineer")
+
+
+def test_salary_text_leaves_out_adzunas_own_estimates(monkeypatch):
+    jobs = [_job("1"), {**_job("2"), "salary_is_predicted": "1"}, {**_job("3"), "salary_max": 100000}]
+    monkeypatch.setattr(
+        "adzuna_search.requests.get", lambda *a, **kw: _resp(json_data={"count": 3, "results": jobs})
+    )
+
+    listings = search_jobs("id", "key", "engineer")
+
+    assert [job.salary_text for job in listings] == ["100,000 to 120,000", "", "100,000"]

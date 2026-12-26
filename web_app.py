@@ -2,11 +2,13 @@
 Public web app: each visitor brings their own API keys, and nothing is stored.
 
 Keys and CVs arrive in the request body, live in memory for one search, and are
-never logged, cached or written to disk. This module must never read API keys
-from the environment: the host's keys must not pay for visitors' searches.
+never logged, cached or written to disk.
 
-Only Google Jobs is offered here. Adzuna works in the CLI, but its terms do not
-cover a shared site, so leave it out until Adzuna has agreed to one.
+The one key taken from the environment is the host's Adzuna key, which all
+visitors share within `adzuna_quota`. Never read any other key from there: the
+host must not pay for visitors' searches. Adzuna's terms allow this on a free,
+public site if each of its listings carries an Adzuna label and link, so keep
+those, and do not put the site behind a login.
 
 Run locally:
     uvicorn web_app:app --reload
@@ -20,6 +22,7 @@ import os
 import threading
 import traceback
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
@@ -39,7 +42,7 @@ from job_scoring import JobScoringError
 from key_check import check_keys
 from pipeline import SearchFailedError, SearchOptions, run_search
 from profile import Profile
-from web_limits import ConcurrencyLimiter, RateLimiter, SecurityMiddleware, client_id
+from web_limits import ConcurrencyLimiter, RateLimiter, SecurityMiddleware, SharedQuota, client_id
 
 log = logging.getLogger("job_hunter.web")
 
@@ -58,6 +61,9 @@ MultiPartParser.spool_max_size = MAX_BODY_BYTES
 search_limiter = RateLimiter(limit=20, window_seconds=3600)
 # Checks are limited too, or the site could be used to test stolen keys in bulk.
 key_check_limiter = RateLimiter(limit=20, window_seconds=3600)
+# A search uses up to 15 requests, one per job title. Adzuna's free plan is reported to allow 250 a day but only
+# 1,000 a week and 2,500 a month, so stay well under the daily figure.
+adzuna_quota = SharedQuota(total=120, per_client=45)
 search_slots = ConcurrencyLimiter(total=4, per_client=2)
 # PDFs are read one at a time, because each may use up to 256 MB on a host with 512 MB.
 parse_lock = threading.Lock()
@@ -134,6 +140,11 @@ def _credentials(data) -> Credentials:
             for name in ("anthropic_key", "serpapi_key")
         }
     )
+
+
+def _with_shared_adzuna(credentials: Credentials) -> Credentials:
+    app_id, app_key = os.environ.get("ADZUNA_APP_ID"), os.environ.get("ADZUNA_APP_KEY")
+    return replace(credentials, adzuna_app_id=app_id, adzuna_app_key=app_key)
 
 
 def _options(data) -> SearchOptions:
@@ -240,7 +251,10 @@ def _start_search(client, cv_bytes, credentials, options, profile) -> AsyncItera
                 progress("Reading your CV...")  # stops here if the visitor left while waiting
                 cv_text = extract_text_isolated(cv_bytes)
             progress("Working out which job titles to search for...")
-            result = run_search(cv_text, credentials, options, profile=profile, progress=progress)
+            result = run_search(
+                cv_text, _with_shared_adzuna(credentials), options, profile=profile, progress=progress,
+                adzuna_allow=lambda: adzuna_quota.allow(client),
+            )
             emit({
                 "type": "result",
                 "titles": result.criteria.titles,
