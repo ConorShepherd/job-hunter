@@ -159,10 +159,6 @@ def filter_excluded_companies(listings: list[JobListing], excluded_companies: li
     return [job for job in listings if not any(ec in job.company.lower() for ec in excluded_lower)]
 
 
-def resolve_location(cli_location: Optional[str], suggested_location: Optional[str]) -> Optional[str]:
-    return cli_location or suggested_location
-
-
 def resolve_salary_min(
     cli_salary_min: Optional[int],
     profile_salary_min: Optional[int],
@@ -177,6 +173,24 @@ def resolve_salary_min(
 
 def resolve_country(cli_country: Optional[str], suggested_country: Optional[str]) -> str:
     return cli_country or suggested_country or "us"
+
+
+def resolve_place(options: SearchOptions, criteria: JobCriteria) -> tuple[Optional[str], str]:
+    """The (location, country) to search. A location of None means the whole country."""
+    if options.location:
+        country = options.country or criteria.typed_country
+        if not country:
+            raise SearchFailedError(
+                f"Could not tell which country '{options.location}' is in. Choose a country and try again."
+            )
+        # "Georgia" with the United States chosen is the state, whatever Claude made of it.
+        whole_country = criteria.typed_whole_country and criteria.typed_country == country
+        return (None if whole_country else options.location), country
+    home = "gb" if criteria.suggested_country == "uk" else criteria.suggested_country
+    country = resolve_country(options.country, home)
+    if home and country != home:
+        return None, country  # the CV's town is in another country
+    return criteria.suggested_location, country
 
 
 def resolve_distance(cli_distance: Optional[int], profile_max_commute_miles: Optional[int]) -> int:
@@ -207,6 +221,8 @@ class SearchResult:
     listings: list[JobListing]
     scored: Optional[list[ScoredJob]] = None  # None when scoring was not requested
     warnings: list[str] = field(default_factory=list)
+    location: Optional[str] = None  # where it searched; None means the whole country
+    country: Optional[str] = None
 
     def rows(self) -> list[dict]:
         if self.scored is None:
@@ -249,17 +265,13 @@ def run_search(
 
     notes = profile.notes if profile else None
     cv_hash = disk_cache.cv_text_hash(cv_text, notes)
-    criteria = _get_criteria(cv_text, cv_hash, credentials, notes, use_cache, progress)
+    criteria = _get_criteria(cv_text, credentials, notes, options.location, use_cache, progress)
 
-    location = resolve_location(options.location, criteria.suggested_location)
+    location, country = resolve_place(options, criteria)
     salary_min = resolve_salary_min(
         options.salary_min, profile.salary_min_override if profile else None, criteria.suggested_salary_min
     )
-    country = resolve_country(options.country, criteria.suggested_country)
     distance = resolve_distance(options.distance, profile.max_commute_miles if profile else None)
-    home = criteria.suggested_country
-    if options.country and home and options.country != home and not options.location:
-        location = None  # the CV's town is in another country, so search the whole of the chosen one
     if location is None:
         distance = None  # a radius needs a centre
     progress(f"Extracted titles: {criteria.titles}")
@@ -302,15 +314,17 @@ def run_search(
         scored = _get_scores(cv_text, cv_hash, listings, credentials, profile, use_cache, progress)
         if len(scored) < len(listings):
             warnings.append(f"{len(listings) - len(scored)} of {len(listings)} jobs could not be scored.")
-    return SearchResult(criteria=criteria, listings=listings, scored=scored, warnings=warnings)
+    return SearchResult(criteria=criteria, listings=listings, scored=scored, warnings=warnings, location=location, country=country)
 
 
-def _get_criteria(cv_text, cv_hash, credentials, notes, use_cache, progress) -> JobCriteria:
+def _get_criteria(cv_text, credentials, notes, typed_location, use_cache, progress) -> JobCriteria:
+    hashed = f"{cv_text}\n---LOCATION---\n{typed_location}" if typed_location else cv_text
+    cv_hash = disk_cache.cv_text_hash(hashed, notes)
     cached = disk_cache.load_cached_criteria(cv_hash) if use_cache else None
     if cached is not None:
         progress("Using cached CV criteria (pass --no-cache to force re-extraction).")
         return cached
-    criteria = extract_job_criteria(cv_text, credentials.anthropic_key, notes=notes)
+    criteria = extract_job_criteria(cv_text, credentials.anthropic_key, notes=notes, typed_location=typed_location)
     if use_cache:
         disk_cache.save_cached_criteria(cv_hash, criteria)
     return criteria

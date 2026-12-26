@@ -142,6 +142,20 @@ async function checkKeys() {
 
 /* Searching */
 
+// "New Zealand" typed as the location means the country, so pick it in the list, where the visitor can see it.
+function moveTypedCountry() {
+  const typed = $("location").value.trim().toLowerCase();
+  const match = typed && [...$("country").options].find((option) => option.value && option.text.toLowerCase() === typed);
+  if (!match || ($("country").value && $("country").value !== match.value)) return;
+  $("country").value = match.value;
+  $("location").value = "";
+}
+
+function searchedPlace({ location, country }) {
+  const name = country && countryName.of(country === "uk" ? "GB" : country.toUpperCase());
+  return location && name && !location.toLowerCase().includes(name.toLowerCase()) ? `${location}, ${name}` : location || name;
+}
+
 function showError(message) {
   $("error").textContent = message;
   $("error").hidden = !message;
@@ -195,6 +209,7 @@ async function search(event) {
     $(problem[1]).focus();
     return;
   }
+  moveTypedCountry();
   save();
   $("results").hidden = true;
   const controller = new AbortController();
@@ -302,6 +317,7 @@ function showResults(result) {
   $("filter").value = "";
   $("results-heading").textContent = jobs.length === 0 ? "No jobs found" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`;
   $("titles").textContent = (jobs.length ? "Searched for: " : "Try a wider commute or another location. Searched for: ") + result.titles.join(", ");
+  $("place").textContent = `Searched in: ${searchedPlace(result)}`;
   $("warnings").textContent = result.warnings.length
     ? `Some jobs may be missing (${result.warnings.length} ${result.warnings.length === 1 ? "problem" : "problems"}). First problem: ${result.warnings[0]}` : "";
   $("controls").hidden = jobs.length === 0;
@@ -311,6 +327,7 @@ function showResults(result) {
 }
 
 form.addEventListener("submit", search);
+$("location").addEventListener("change", moveTypedCountry); // before the form's own listener saves
 form.addEventListener("change", save);
 $("cv").addEventListener("change", () => { $("cv-name").textContent = $("cv").files[0]?.name || "Choose a PDF"; });
 $("check-keys").addEventListener("click", checkKeys);

@@ -51,7 +51,7 @@ def _miles_to_km(miles: int) -> int:
     return round(miles * 1.60934)
 
 
-def _resolve_location(location: str) -> Optional[str]:
+def _resolve_location(location: str, country: Optional[str] = None) -> Optional[str]:
     """Resolve free text to a SerpApi canonical location name.
 
     The google_jobs engine rejects location strings that don't exactly match
@@ -60,7 +60,8 @@ def _resolve_location(location: str) -> Optional[str]:
     Kingdom") — CV-derived location text is rarely already in that exact
     canonical form, so this looks it up rather than passing it through as-is.
     Falls back to just the first comma-separated segment (usually the city
-    name alone), then gives up and returns None if nothing matches.
+    name alone), then gives up and returns None if nothing matches. Matches in
+    another country are skipped, so "Cambridge" in the US is not the English one.
     """
     candidates = [location]
     if "," in location:
@@ -68,13 +69,15 @@ def _resolve_location(location: str) -> Optional[str]:
 
     for candidate in candidates:
         try:
-            response = requests.get(LOCATIONS_API, params={"q": candidate, "limit": 1}, timeout=10)
+            response = requests.get(LOCATIONS_API, params={"q": candidate, "limit": 10}, timeout=10)
             response.raise_for_status()
             results = response.json()
         except (requests.RequestException, ValueError):
             continue
-        if results:
-            return results[0].get("canonical_name")
+        for result in results:
+            found_in = str(result.get("country_code") or "").lower()
+            if not country or not found_in or found_in == ("gb" if country == "uk" else country):
+                return result.get("canonical_name")
 
     return None
 
@@ -128,7 +131,7 @@ def search_jobs(
     if location:
         cache = location_cache if location_cache is not None else {}
         if location not in cache:
-            cache[location] = _resolve_location(location)
+            cache[location] = _resolve_location(location, country)
         resolved_location = cache[location]
 
     # Pages often hold fewer than 10 jobs, so count pages: filling up to max_results could bill many more.

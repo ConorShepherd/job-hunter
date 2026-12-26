@@ -258,6 +258,8 @@ def _start_search(client, cv_bytes, credentials, options, profile) -> AsyncItera
             emit({
                 "type": "result",
                 "titles": result.criteria.titles,
+                "location": result.location,
+                "country": result.country,
                 "warnings": result.warnings,
                 "jobs": [{k: v for k, v in row.items() if k != "description"} for row in result.rows()],
             })

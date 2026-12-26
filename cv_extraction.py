@@ -1,6 +1,7 @@
 """Turn CV text into structured job search criteria using Claude."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -9,8 +10,25 @@ import anthropic
 MODEL = "claude-haiku-4-5-20251001"
 MAX_TITLES = 15  # each title = one full paginated Adzuna call; cap keeps free-tier calls in check
 
-def _build_tool(max_titles: int) -> dict:
-    return {
+TYPED_LOCATION_FIELDS = {
+    "typed_location_country": {
+        "type": "string",
+        "description": (
+            "Lowercase two-letter ISO country code ('gb' for the UK) of the place the candidate typed as their "
+            "search location. Take its best-known meaning: 'New Zealand' is the country, not a hamlet of that "
+            "name. Use the CV's country only to choose between similarly well-known places, or for a place you "
+            "don't recognise. Use 'none' if it is not a place within one country, such as 'Europe' or 'Remote'."
+        ),
+    },
+    "typed_location_is_whole_country": {
+        "type": "boolean",
+        "description": "True if the typed location names an entire country rather than somewhere inside it.",
+    },
+}
+
+
+def _build_tool(max_titles: int, typed_location: bool = False) -> dict:
+    tool = {
         "name": "extract_search_criteria",
         "description": (
             "Extract job search titles, a candidate's likely job-search location and country, "
@@ -51,6 +69,10 @@ def _build_tool(max_titles: int) -> dict:
             "required": ["titles"],
         },
     }
+    if typed_location:
+        tool["input_schema"]["properties"].update(TYPED_LOCATION_FIELDS)
+        tool["input_schema"]["required"].extend(TYPED_LOCATION_FIELDS)
+    return tool
 
 
 @dataclass
@@ -59,6 +81,8 @@ class JobCriteria:
     suggested_location: Optional[str]
     suggested_country: Optional[str]
     suggested_salary_min: Optional[int]
+    typed_country: Optional[str] = None  # of the location the candidate typed; None if it is not in one country
+    typed_whole_country: bool = False
 
 
 class CVExtractionError(RuntimeError):
@@ -70,6 +94,7 @@ def extract_job_criteria(
     api_key: str,
     max_titles: int = MAX_TITLES,
     notes: Optional[str] = None,
+    typed_location: Optional[str] = None,
 ) -> JobCriteria:
     prompt = f"Extract job search criteria from this CV:\n\n{cv_text}"
     if notes:
@@ -78,12 +103,18 @@ def extract_job_criteria(
             f"titles you choose, not just what's literally in the CV:\n{notes}"
         )
 
+    if typed_location:
+        prompt += (
+            "\n\nThe candidate typed this as the location to search. It does not change the other fields, "
+            f"which still describe the CV:\n{typed_location}"
+        )
+
     client = anthropic.Anthropic(api_key=api_key)
     try:
         response = client.messages.create(
             model=MODEL,
             max_tokens=1024,
-            tools=[_build_tool(max_titles)],
+            tools=[_build_tool(max_titles, bool(typed_location))],
             tool_choice={"type": "tool", "name": "extract_search_criteria"},
             messages=[{"role": "user", "content": prompt}],
         )
@@ -96,9 +127,15 @@ def extract_job_criteria(
     if not titles:
         raise CVExtractionError("Claude did not return any job titles from the CV")
 
+    typed_country = str(data.get("typed_location_country") or "").strip().lower()
+    if not re.fullmatch(r"[a-z]{2}", typed_country):
+        typed_country = None
+
     return JobCriteria(
         titles=titles[:max_titles],
         suggested_location=data.get("suggested_location"),
         suggested_country=data.get("suggested_country"),
         suggested_salary_min=data.get("suggested_salary_min"),
+        typed_country=typed_country,
+        typed_whole_country=data.get("typed_location_is_whole_country") is True,
     )

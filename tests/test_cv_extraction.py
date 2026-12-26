@@ -114,3 +114,27 @@ def test_extract_job_criteria_wraps_api_error(monkeypatch):
 
     with pytest.raises(CVExtractionError, match="Claude API error"):
         extract_job_criteria("cv text", "fake-key")
+
+
+@pytest.mark.parametrize("answer, expected", [("nz", "nz"), ("NZ", "nz"), ("none", None), ("../", None), (None, None)])
+def test_typed_location_is_sent_and_its_country_checked(monkeypatch, answer, expected):
+    client = _fake_client(
+        {"titles": ["Engineer"], "typed_location_country": answer, "typed_location_is_whole_country": True}
+    )
+    monkeypatch.setattr("cv_extraction.anthropic.Anthropic", lambda api_key: client)
+
+    criteria = extract_job_criteria("cv text", "fake-key", typed_location="New Zealand")
+
+    call = client.messages.create.call_args.kwargs
+    assert "New Zealand" in call["messages"][0]["content"]
+    assert "typed_location_country" in call["tools"][0]["input_schema"]["required"]
+    assert (criteria.typed_country, criteria.typed_whole_country) == (expected, True)
+
+
+def test_typed_location_fields_are_only_asked_for_when_needed(monkeypatch):
+    client = _fake_client({"titles": ["Engineer"]})
+    monkeypatch.setattr("cv_extraction.anthropic.Anthropic", lambda api_key: client)
+
+    extract_job_criteria("cv text", "fake-key")
+
+    assert "typed" not in str(client.messages.create.call_args)
