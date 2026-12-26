@@ -71,7 +71,9 @@ uvicorn web_app:app --reload     # then open http://localhost:8000
 
 ### Hosting
 
-`render.yaml` sets it up on [Render](https://render.com): choose New, then Blueprint, and pick this repository. New versions go live only when you press "Manual Deploy" there.
+`render.yaml` sets it up on [Render](https://render.com): choose New, then Blueprint, and pick this repository. New versions go live only when you press "Manual Deploy" there. It uses Render's free plan, which sleeps after 15 idle minutes and takes about a minute to wake.
+
+A static host such as GitHub Pages can't run it: SerpApi blocks requests made directly from a browser, so a server has to pass them on.
 
 To use another service, build the `Dockerfile` anywhere that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
 

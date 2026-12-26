@@ -3,7 +3,7 @@ services:
   - type: web
     name: job-hunter
     runtime: docker
-    plan: 0.5c-512mb
+    plan: free # sleeps after 15 idle minutes, then takes about a minute to wake
     region: frankfurt
     numInstances: 1 # rate limits are kept in memory
     healthCheckPath: /healthz
