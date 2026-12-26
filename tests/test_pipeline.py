@@ -200,12 +200,12 @@ CRITERIA = JobCriteria(titles=["Engineer"], suggested_location=None, suggested_c
 
 
 def _patch_claude(monkeypatch, keys_seen):
-    def extract(cv_text, api_key, notes=None, typed_location=None):
-        keys_seen.append(api_key)
+    def extract(cv_text, ai, notes=None, typed_location=None):
+        keys_seen.append(ai.key)
         return CRITERIA
 
-    def score(cv_text, listings, api_key, profile=None, progress=None):
-        keys_seen.append(api_key)
+    def score(cv_text, listings, ai, profile=None, progress=None):
+        keys_seen.append(ai.key)
         return [ScoredJob(job=job, score=int(job.id), rationale="r") for job in listings]
 
     monkeypatch.setattr("pipeline.extract_job_criteria", extract)
@@ -386,7 +386,7 @@ def test_shared_adzuna_stops_after_one_timeout(monkeypatch):
 def test_typed_location_reaches_claude_and_the_job_board(monkeypatch):
     seen = {}
 
-    def extract(cv_text, api_key, notes=None, typed_location=None):
+    def extract(cv_text, ai, notes=None, typed_location=None):
         seen["typed"] = typed_location
         return JobCriteria(["Engineer"], "Cheltenham", "gb", None, "nz", True)
 

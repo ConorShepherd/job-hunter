@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 import anthropic
 import requests
 
+from ai_client import GOOGLE_URL, MODELS, OPENAI_URL, describe_failure, send
 from credentials import Credentials
 
 SERPAPI_ACCOUNT_URL = "https://serpapi.com/account.json"  # free: does not count towards the quota
@@ -22,6 +23,10 @@ def check_keys(credentials: Credentials) -> dict[str, dict]:
     checks = {}
     if credentials.anthropic_key:
         checks["anthropic"] = _check_anthropic(credentials.anthropic_key)
+    if credentials.openai_key:
+        checks["openai"] = _check_model("openai", credentials.openai_key, OPENAI_URL)
+    if credentials.google_key:
+        checks["google"] = _check_model("google", credentials.google_key, GOOGLE_URL)
     if credentials.serpapi_key:
         checks["serpapi"] = _check_serpapi(credentials.serpapi_key)
     return {name: asdict(status) for name, status in checks.items()}
@@ -39,6 +44,14 @@ def _check_anthropic(api_key: str) -> KeyStatus:
     except (UnicodeEncodeError, ValueError):
         return KeyStatus(False, "This does not look like an Anthropic key.")
     return KeyStatus(True, "Key accepted.")
+
+
+def _check_model(provider: str, api_key: str, base_url: str) -> KeyStatus:
+    """Look up the model that searches use. This is free, so it can't tell whether the account has credit."""
+    status, data = send(provider, api_key, "GET", f"{base_url}/models/{MODELS[provider]}", timeout=15)
+    if status == 200:
+        return KeyStatus(True, "Key accepted.")
+    return KeyStatus(False, describe_failure(provider, api_key, status, data))
 
 
 def _check_serpapi(api_key: str) -> KeyStatus:

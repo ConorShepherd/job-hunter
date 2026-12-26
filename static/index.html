@@ -27,13 +27,36 @@
 
     <section aria-labelledby="keys-heading">
       <h2 id="keys-heading">Your API keys</h2>
-      <p>You need an Anthropic key. A SerpApi key is optional, and finds more jobs in more countries.</p>
+      <p>You need a key for one AI service, whichever you prefer. A SerpApi key is optional, and finds more jobs in more countries.</p>
 
       <div class="field">
+        <label for="ai_provider">AI that reads your CV and scores each job</label>
+        <select id="ai_provider" name="ai_provider">
+          <option value="anthropic" selected>Claude, from Anthropic</option>
+          <option value="google">Gemini, from Google</option>
+          <option value="openai">GPT, from OpenAI</option>
+        </select>
+      </div>
+
+      <div class="field" id="field-anthropic">
         <label for="anthropic_key">Anthropic key</label>
         <input id="anthropic_key" name="anthropic_key" type="password" autocomplete="off" spellcheck="false">
-        <p class="hint">Reads your CV and scores each job. <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Get a key</a>. A Claude Pro or Max subscription does not include one.</p>
+        <p class="hint"><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Get a key</a>. A Claude Pro or Max subscription does not include one.</p>
         <p class="status" id="status-anthropic" role="status"></p>
+      </div>
+
+      <div class="field" id="field-google" hidden>
+        <label for="google_key">Google key</label>
+        <input id="google_key" name="google_key" type="password" autocomplete="off" spellcheck="false">
+        <p class="hint"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a key</a>. Turn on billing for its project first. On Google's free tier, your CV can be used to improve Google's products and read by its reviewers, and Google does not allow the free tier for apps like this in the UK, EEA or Switzerland.</p>
+        <p class="status" id="status-google" role="status"></p>
+      </div>
+
+      <div class="field" id="field-openai" hidden>
+        <label for="openai_key">OpenAI key</label>
+        <input id="openai_key" name="openai_key" type="password" autocomplete="off" spellcheck="false">
+        <p class="hint"><a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key</a>. The account needs some prepaid credit. A ChatGPT subscription does not include any.</p>
+        <p class="status" id="status-openai" role="status"></p>
       </div>
 
       <div class="field">
@@ -94,7 +117,7 @@
     <div class="submit">
       <button type="submit" id="search">Find jobs</button>
       <button type="button" id="cancel" class="secondary" hidden>Stop</button>
-      <p class="hint">A big search can take several minutes. Scoring 200 jobs costs roughly 15 US cents on your Anthropic account.</p>
+      <p class="hint">A big search can take several minutes. Scoring 200 jobs costs roughly 15 US cents with Claude, 5 with Gemini or 2 with GPT, charged to your own account.</p>
     </div>
     <p id="error" role="alert" hidden></p>
     <p id="progress" role="status" hidden></p>
@@ -128,7 +151,7 @@
     <h2>What happens to your data</h2>
     <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
     <p>After each search, the title, company and location of every job found are saved in your browser, so the next search can show which jobs are new. This list is not sent to the server. <button type="button" id="forget-seen" class="link" hidden>Forget jobs I've seen</button> <span id="forget-seen-done" role="status"></span></p>
-    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to Adzuna in the countries it covers, and to SerpApi, which searches Google Jobs, if you add that key. Their own privacy policies apply.</p>
+    <p>To run a search, your CV text, preferences and the job listings go to the AI company you chose: Anthropic, Google or OpenAI. Job titles, location, country and distance go to Adzuna in the countries it covers, and to SerpApi, which searches Google Jobs, if you add that key. Their own privacy policies apply.</p>
   </footer>
 </main>
 </body>

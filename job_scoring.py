@@ -1,16 +1,15 @@
-"""Score job listings against a CV using Claude, for ranking by fit."""
+"""Score job listings against a CV using an AI model, for ranking by fit."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-import anthropic
-
 from adzuna_search import JobListing
+from ai_client import AIError, ask
+from credentials import AIAccount
 from profile import Profile
 
-MODEL = "claude-haiku-4-5-20251001"
-MAX_JOBS_TO_SCORE = 40  # batch size per Claude call — large result sets are split into multiple batches, not truncated
+MAX_JOBS_TO_SCORE = 40  # batch size per AI call — large result sets are split into multiple batches, not truncated
 
 TOOL = {
     "name": "score_jobs",
@@ -63,20 +62,19 @@ def _preferences_block(profile: Optional[Profile]) -> str:
 def score_jobs(
     cv_text: str,
     listings: list[JobListing],
-    api_key: str,
+    ai: AIAccount,
     profile: Optional[Profile] = None,
     progress: Callable[[str], None] = lambda message: None,
 ) -> list[ScoredJob]:
     if not listings:
         return []
 
-    client = anthropic.Anthropic(api_key=api_key)
     scored: list[ScoredJob] = []
     for i in range(0, len(listings), MAX_JOBS_TO_SCORE):
         batch = listings[i : i + MAX_JOBS_TO_SCORE]
         progress(f"Scoring jobs {i + 1} to {i + len(batch)} of {len(listings)}...")
         try:
-            scored.extend(_score_batch(client, cv_text, batch, profile))
+            scored.extend(_score_batch(ai, cv_text, batch, profile))
         except JobScoringError:
             if not scored:
                 raise
@@ -87,7 +85,7 @@ def score_jobs(
 
 
 def _score_batch(
-    client: anthropic.Anthropic,
+    ai: AIAccount,
     cv_text: str,
     listings: list[JobListing],
     profile: Optional[Profile],
@@ -106,29 +104,17 @@ def _score_batch(
         for i, job in enumerate(listings)
     ]
 
+    prompt = (
+        "Here is a candidate's CV, followed by a list of job listings. "
+        "Score each listing's fit for this candidate."
+        f"{_preferences_block(profile)}\n\n"
+        f"CV:\n{cv_text}\n\nJob listings:\n{job_summaries}"
+    )
     try:
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=8192,
-            tools=[TOOL],
-            tool_choice={"type": "tool", "name": "score_jobs"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        "Here is a candidate's CV, followed by a list of job listings. "
-                        "Score each listing's fit for this candidate."
-                        f"{_preferences_block(profile)}\n\n"
-                        f"CV:\n{cv_text}\n\nJob listings:\n{job_summaries}"
-                    ),
-                }
-            ],
-        )
-    except anthropic.APIError as exc:
-        raise JobScoringError(f"Claude API error: {exc}") from exc
+        entries = ask(ai, prompt, TOOL, max_tokens=8192).get("scores")
+    except AIError as exc:
+        raise JobScoringError(str(exc)) from exc
 
-    tool_use = next((block for block in response.content if block.type == "tool_use"), None)
-    entries = tool_use.input.get("scores") if tool_use else None
     # Output can be cut short or malformed; skip bad entries instead of losing the good ones.
     scores_by_index = {
         s["index"]: s

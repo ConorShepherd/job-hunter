@@ -62,12 +62,21 @@ Adzuna and SerpApi take their keys in the query string, so a raw `requests` exce
 | `find_jobs.py` | CLI over `pipeline.py`: arguments, printing, report output | Calls into the above |
 | `web_app.py` + `static/` | Public web app over `pipeline.py`, with visitors' own keys, Google Jobs only; streams progress as one JSON object per line | Calls into the above |
 | `web_limits.py` | Security headers, upload size limit and per-visitor rate limits for the web app | No |
-| `key_check.py` | Tests each supplied web app key with a free call | Lists models only (free) |
+| `ai_client.py` | Sends one prompt to Anthropic, OpenAI or Google and returns a structured answer; the models are set here | Yes |
+| `key_check.py` | Tests each supplied web app key with a free call | Looks up models only (free) |
 | `mcp_server.py` | Exposes the same orchestration as two MCP tools | Calls into the above |
 
-## What costs Claude credits
+## What costs AI credits
 
-Only two call sites, both on **Haiku 4.5** (`claude-haiku-4-5-20251001`, $1.00 / $5.00 per million input/output tokens):
+Only two call sites, both through `ai_client.ask()`. The model depends on whose key is used (prices per million input/output tokens, checked 2026-12-26):
+
+| Provider | Model | Price |
+|---|---|---|
+| Anthropic | `claude-haiku-4-5-20251001` | $1.00 / $5.00 |
+| Google | `gemini-3.5-flash-lite` | $0.30 / $2.50 |
+| OpenAI | `gpt-6-luna` | $0.10 / $0.50, including hidden reasoning tokens |
+
+The figures below are for Claude. Prompts and tool schemas are shared. For OpenAI and Google, `strict_schema()` converts the tool schema: optional fields become required but nullable, because OpenAI's strict mode has no optional fields.
 
 - **CV extraction** (`cv_extraction.py`): ~1–3K input tokens (CV text + tool schema) → a few hundred output tokens. Roughly **$0.002–0.004 per call**, once per CV+notes combination (cached after that).
 - **Job scoring** (`job_scoring.py`): batches of up to `MAX_JOBS_TO_SCORE` (40) job summaries per Claude call — CV text repeated in every batch's prompt (~1–3K tokens) plus ~150 tokens/job, one score+rationale per job as output. Roughly **$0.01–0.02 per batch of 40**. A run with, say, 120 new (uncached) jobs makes 3 batched calls, not 1 — cost scales with the number of *new* jobs, not a flat per-run amount.

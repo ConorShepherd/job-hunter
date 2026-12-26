@@ -2,7 +2,7 @@
 Upload a CV, get relevant jobs back.
 
 Turns a CV PDF into a set of candidate job titles (plus a suggested location,
-country, and salary floor) via Claude, runs each title through every enabled
+country, and salary floor) via an AI model, runs each title through every enabled
 job source, and returns one merged, deduped list of listings — optionally
 ranked by fit. A saved profile.json (see setup_profile.py) supplies commute
 radius, salary floor, and excluded companies without re-typing them each run.
@@ -57,7 +57,7 @@ def main() -> None:
     parser.add_argument("--country", default=None, help="Override the CV-suggested Adzuna country code (falls back to 'us')")
     parser.add_argument("--distance", type=int, default=None, help="Override the profile/default search radius in miles")
     parser.add_argument("--max-results-per-title", type=int, default=10, help="Max results per searched title, per source")
-    parser.add_argument("--score", action="store_true", help="Rank results by fit against the CV using Claude")
+    parser.add_argument("--score", action="store_true", help="Rank results by fit against the CV using your AI key")
     parser.add_argument("--no-cache", action="store_true", help="Bypass the CV-criteria and job-score caches")
     parser.add_argument("--json", action="store_true", help="Output raw JSON instead of a table")
     parser.add_argument("--html", action="store_true", help="Write a sortable/filterable HTML report instead of printing")

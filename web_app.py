@@ -137,7 +137,7 @@ def _credentials(data) -> Credentials:
     return Credentials(
         **{
             name: _text(data, name, MAX_KEY_CHARS)
-            for name in ("anthropic_key", "serpapi_key")
+            for name in ("anthropic_key", "openai_key", "google_key", "serpapi_key")
         }
     )
 
@@ -206,8 +206,8 @@ async def api_search(request: Request):
     ):
         try:
             credentials = _credentials(form)
-            if not credentials.anthropic_key:
-                raise InvalidInput("Add your Anthropic key.")
+            if not credentials.ai:
+                raise InvalidInput("Add a key for Anthropic, Google or OpenAI.")
             if not credentials.serpapi_key and not _with_shared_adzuna(credentials).has_adzuna:
                 raise InvalidInput("Add your SerpApi key. This site has no other job board set up.")
             options = _options(form)

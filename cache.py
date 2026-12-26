@@ -1,4 +1,4 @@
-"""Local disk caches that skip repeat Claude calls for unchanged CVs and already-scored jobs."""
+"""Local disk caches that skip repeat AI calls for unchanged CVs and already-scored jobs."""
 from __future__ import annotations
 
 import hashlib

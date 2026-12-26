@@ -1,13 +1,13 @@
-"""Turn CV text into structured job search criteria using Claude."""
+"""Turn CV text into structured job search criteria using an AI model."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 from typing import Optional
 
-import anthropic
+from ai_client import AIError, ask
+from credentials import AIAccount
 
-MODEL = "claude-haiku-4-5-20251001"
 MAX_TITLES = 15  # each title = one full paginated Adzuna call; cap keeps free-tier calls in check
 
 TYPED_LOCATION_FIELDS = {
@@ -91,7 +91,7 @@ class CVExtractionError(RuntimeError):
 
 def extract_job_criteria(
     cv_text: str,
-    api_key: str,
+    ai: AIAccount,
     max_titles: int = MAX_TITLES,
     notes: Optional[str] = None,
     typed_location: Optional[str] = None,
@@ -109,23 +109,13 @@ def extract_job_criteria(
             f"which still describe the CV:\n{typed_location}"
         )
 
-    client = anthropic.Anthropic(api_key=api_key)
     try:
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=1024,
-            tools=[_build_tool(max_titles, bool(typed_location))],
-            tool_choice={"type": "tool", "name": "extract_search_criteria"},
-            messages=[{"role": "user", "content": prompt}],
-        )
-    except anthropic.APIError as exc:
-        raise CVExtractionError(f"Claude API error: {exc}") from exc
-
-    tool_use = next(block for block in response.content if block.type == "tool_use")
-    data = tool_use.input
+        data = ask(ai, prompt, _build_tool(max_titles, bool(typed_location)), max_tokens=1024)
+    except AIError as exc:
+        raise CVExtractionError(str(exc)) from exc
     titles = data.get("titles") or []
     if not titles:
-        raise CVExtractionError("Claude did not return any job titles from the CV")
+        raise CVExtractionError("The AI did not return any job titles from the CV")
 
     typed_country = str(data.get("typed_location_country") or "").strip().lower()
     if not re.fullmatch(r"[a-z]{2}", typed_country):
