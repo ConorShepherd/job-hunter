@@ -1,0 +1,13 @@
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: job-hunter
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    numInstances: 1 # rate limits are kept in memory
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off" # merging must not change the live site by itself
+    envVars:
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP # Render's public traffic arrives through Cloudflare

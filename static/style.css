@@ -24,7 +24,6 @@ summary { font-size: 19px; font-weight: 700; cursor: pointer; }
 details[open] summary { margin-bottom: 16px; }
 .field { margin-bottom: 14px; min-width: 0; }
 .field label { display: block; font-weight: 600; margin-bottom: 4px; }
-.optional { font-weight: 400; color: var(--muted); }
 .hint { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 input:not([type=checkbox]):not([type=file]), select, textarea {
@@ -52,9 +51,7 @@ button:disabled { opacity: .55; cursor: default; }
 .bad, #error { color: var(--bad); font-weight: 600; }
 #progress { padding-left: 14px; border-left: 3px solid var(--accent); }
 #results { margin-top: 36px; }
-.results-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-.results-head h2 { font-size: 24px; margin: 0; }
-.adzuna { display: inline-flex; align-items: center; justify-content: center; min-width: 124px; min-height: 28px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); font-size: 14px; font-weight: 600; }
+#results-heading { font-size: 24px; margin: 0; }
 #jobs { list-style: none; margin: 8px 0 0; padding: 0; }
 .job { display: grid; grid-template-columns: 52px 1fr; gap: 14px; padding: 16px 0; border-top: 1px solid var(--line); }
 .score { font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }

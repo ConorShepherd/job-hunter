@@ -33,6 +33,13 @@ API_BASE = "https://serpapi.com/search"
 LOCATIONS_API = "https://serpapi.com/locations.json"  # free, no api_key/credits needed
 RESULTS_PER_PAGE = 10  # fixed by SerpApi's google_jobs engine
 MAX_PAGES = 10  # safety bound on top of max_results
+# https://serpapi.com/google-jobs-countries. Notably missing: Australia, New Zealand, Ireland and Poland.
+SUPPORTED_COUNTRIES = frozenset((
+    "ae ag ai ao ar as at be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do "
+    "dz ec eg es fr ga gb gh gm gr gt gy hk hn ht id in iq it jm jo jp kw lk ly ma ml mu mx my mz na ng "
+    "ni nl om pa pe ph pk pr ps pt py qa ru rw sa sg sl sn sr st sv td tg th tn tt tw ug uk us uy vc ve "
+    "vi vn za zm zw "
+).split())
 
 
 class GoogleJobsError(RuntimeError):
@@ -91,6 +98,9 @@ def search_jobs(
     only once. It belongs to the caller because locations can come from a CV, so
     they must not outlive one person's search.
     """
+    if country and country not in SUPPORTED_COUNTRIES:
+        raise GoogleJobsError(f"Google Jobs does not cover this country ({country}).")
+
     listings: list[JobListing] = []
     next_page_token = None
     resolved_location = None
@@ -126,6 +136,8 @@ def search_jobs(
             raise GoogleJobsError(f"SerpApi error {response.status_code}: {redact(response.text, api_key)[:300]}")
 
         data = response.json()
+        if "hasn't returned any results" in str(data.get("error", "")):
+            break  # how SerpApi reports a search with no matches
         if data.get("error"):
             raise GoogleJobsError(f"SerpApi error: {redact(str(data['error']), api_key)}")
 
@@ -148,6 +160,7 @@ def search_jobs(
                     description=(job.get("description") or "").strip(),
                     id=job.get("job_id", ""),
                     source="google_jobs",
+                    salary_text=(job.get("detected_extensions") or {}).get("salary") or "",
                 )
             )
             if len(listings) >= max_results:

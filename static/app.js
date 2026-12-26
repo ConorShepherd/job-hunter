@@ -1,23 +1,24 @@
 "use strict";
 
 const STORAGE_KEY = "job-hunter";
-const KEY_FIELDS = ["anthropic_key", "adzuna_app_id", "adzuna_app_key", "serpapi_key"];
-const COUNTRIES = {
-  au: ["Australia", "AUD"], at: ["Austria", "EUR"], be: ["Belgium", "EUR"], br: ["Brazil", "BRL"],
-  ca: ["Canada", "CAD"], fr: ["France", "EUR"], de: ["Germany", "EUR"], in: ["India", "INR"],
-  it: ["Italy", "EUR"], mx: ["Mexico", "MXN"], nl: ["Netherlands", "EUR"], nz: ["New Zealand", "NZD"],
-  pl: ["Poland", "PLN"], sg: ["Singapore", "SGD"], za: ["South Africa", "ZAR"], es: ["Spain", "EUR"],
-  ch: ["Switzerland", "CHF"], gb: ["United Kingdom", "GBP"], us: ["United States", "USD"],
-};
-const SOURCES = { adzuna: "Adzuna", google_jobs: "Google Jobs" };
+const KEY_FIELDS = ["anthropic_key", "serpapi_key"];
+// Same list as SUPPORTED_COUNTRIES in google_jobs_search.py, without the duplicate "uk".
+const COUNTRIES = (
+  "ae ag ai ao ar as at be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do " +
+  "dz ec eg es fr ga gb gh gm gr gt gy hk hn ht id in iq it jm jo jp kw lk ly ma ml mu mx my mz na ng " +
+  "ni nl om pa pe ph pk pr ps pt py qa ru rw sa sg sl sn sr st sv td tg th tn tt tw ug us uy vc ve vi " +
+  "vn za zm zw "
+).trim().split(" ");
 
 const $ = (id) => document.getElementById(id);
 const form = $("search-form");
 let jobs = [];
-let country = "";
 let running = null; // AbortController while a search is in progress
 
-for (const [code, [name]] of Object.entries(COUNTRIES)) $("country").add(new Option(name, code));
+const countryName = new Intl.DisplayNames(["en"], { type: "region" });
+COUNTRIES.map((code) => [countryName.of(code.toUpperCase()), code])
+  .sort(([a], [b]) => a.localeCompare(b))
+  .forEach(([name, code]) => $("country").add(new Option(name, code)));
 
 /* Remembered keys and preferences: this browser only. */
 
@@ -60,7 +61,7 @@ function forget() {
 /* Checking keys */
 
 function clearStatuses() {
-  for (const provider of ["anthropic", "adzuna", "serpapi"]) $(`status-${provider}`).textContent = "";
+  for (const provider of ["anthropic", "serpapi"]) $(`status-${provider}`).textContent = "";
 }
 
 async function errorFrom(response) {
@@ -114,16 +115,14 @@ function problemWithForm() {
   if (!$("cv").files.length) return ["Choose your CV first.", "cv"];
   if ($("cv").files[0].size > 5 * 1024 * 1024) return ["That CV is over 5 MB. Choose a smaller PDF.", "cv"];
   if (!$("anthropic_key").value.trim()) return ["Add your Anthropic key.", "anthropic_key"];
-  const id = $("adzuna_app_id").value.trim(), key = $("adzuna_app_key").value.trim();
-  if (Boolean(id) !== Boolean(key)) return ["Adzuna needs both the app ID and the app key.", id ? "adzuna_app_key" : "adzuna_app_id"];
-  if (!id && !$("serpapi_key").value.trim()) return ["Add keys for Adzuna, SerpApi, or both.", "adzuna_app_id"];
+  if (!$("serpapi_key").value.trim()) return ["Add your SerpApi key.", "serpapi_key"];
   return null;
 }
 
 // Pipeline progress names its internals; say the same thing in the visitor's terms.
 function friendly(message) {
-  const search = message.match(/^Searching (\w+?)Source for '(.*)'\.\.\.$/);
-  if (search) return `Searching ${search[1] === "Adzuna" ? "Adzuna" : "Google Jobs"} for ${search[2]}`;
+  const search = message.match(/^Searching \w+ for '(.*)'\.\.\.$/);
+  if (search) return `Searching Google Jobs for ${search[1]}`;
   const scoring = message.match(/(\d+) new to score/);
   if (scoring) return `Scoring ${scoring[1]} jobs against your CV`;
   return /^(Extracted|Using|Warning)/.test(message) ? null : message;
@@ -188,22 +187,6 @@ function element(tag, className, text) {
   return node;
 }
 
-function salary(job) {
-  if (!job.salary_min && !job.salary_max) return "";
-  const currency = COUNTRIES[country]?.[1];
-  const format = new Intl.NumberFormat(undefined, currency
-    ? { style: "currency", currency, maximumFractionDigits: 0 } : { maximumFractionDigits: 0 });
-  if (!job.salary_max) return `From ${format.format(job.salary_min)}`;
-  if (!job.salary_min) return `Up to ${format.format(job.salary_max)}`;
-  return job.salary_min === job.salary_max ? format.format(job.salary_min)
-    : `${format.format(job.salary_min)} to ${format.format(job.salary_max)}`;
-}
-
-function posted(job) {
-  if (!/^\d{4}-\d\d-\d\d/.test(job.created)) return job.created ? `Posted ${job.created}` : "";
-  return `Posted ${new Date(job.created).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
-}
-
 function jobItem(job) {
   const item = element("li", "job");
   const score = element("div", "score", job.score);
@@ -220,7 +203,7 @@ function jobItem(job) {
   } else {
     heading.textContent = job.title;
   }
-  const details = [salary(job), posted(job), SOURCES[job.source]].filter(Boolean).join(" · ");
+  const details = [job.salary_text, job.created && `Posted ${job.created}`].filter(Boolean).join(" · ");
   body.append(heading, element("p", "", `${job.company}, ${job.location}`), element("p", "", job.rationale), element("p", "meta", details));
   item.append(score, body);
   return item;
@@ -228,7 +211,6 @@ function jobItem(job) {
 
 const ORDER = {
   score: (a, b) => b.score - a.score,
-  salary: (a, b) => (b.salary_max || b.salary_min || 0) - (a.salary_max || a.salary_min || 0),
   company: (a, b) => a.company.localeCompare(b.company),
 };
 
@@ -243,15 +225,13 @@ function renderJobs() {
 
 function showResults(result) {
   jobs = result.jobs;
-  country = result.country;
   $("filter").value = "";
   $("sort").value = "score";
   $("results-heading").textContent = jobs.length === 0 ? "No jobs found" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`;
-  $("titles").textContent = (jobs.length ? "Searched for: " : "Try a wider commute or a lower salary. Searched for: ") + result.titles.join(", ");
+  $("titles").textContent = (jobs.length ? "Searched for: " : "Try a wider commute or another location. Searched for: ") + result.titles.join(", ");
   $("warnings").textContent = result.warnings.length
     ? `${result.warnings.length} ${result.warnings.length === 1 ? "search" : "searches"} failed, so some jobs may be missing. ${result.warnings[0]}` : "";
   $("controls").hidden = jobs.length === 0;
-  $("adzuna-label").hidden = !jobs.some((job) => job.source === "adzuna");
   renderJobs();
   $("results").hidden = false;
   $("results-heading").focus();

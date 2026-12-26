@@ -93,6 +93,7 @@ def _score_batch(
             "location": job.location,
             "salary_min": job.salary_min,
             "salary_max": job.salary_max,
+            "salary_text": job.salary_text,
             "description": job.description[:500],
         }
         for i, job in enumerate(listings)

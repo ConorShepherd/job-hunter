@@ -63,17 +63,21 @@ Open the file in any browser — no server, no dependencies.
 
 ## Web app
 
-`web_app.py` is a public version for other people. Each visitor enters their own API keys in the page. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores the keys in your `.env`.
+`web_app.py` is a public version for other people. Each visitor enters their own Anthropic and SerpApi keys in the page, and it searches Google Jobs only. Adzuna's terms don't cover a shared site like this one. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores the keys in your `.env`.
 
 ```bash
 uvicorn web_app:app --reload     # then open http://localhost:8000
 ```
 
-To host it, build the `Dockerfile` on any service that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
+### Hosting
+
+`render.yaml` sets it up on [Render](https://render.com): choose New, then Blueprint, and pick this repository. New versions go live only when you press "Manual Deploy" there.
+
+To use another service, build the `Dockerfile` anywhere that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
 
 - **Always serve it over HTTPS.** Visitors send API keys to it.
-- **Run one instance, with at least 2 GB of memory.** Rate limits are kept in memory, and each of the 4 simultaneous searches can use up to 256 MB while it reads a CV.
-- **Tell it about the proxy.** Hosting services put a proxy in front, so set `FORWARDED_ALLOW_IPS` to that proxy's addresses or ranges. Otherwise all visitors share one rate limit. Never use `*`: it lets visitors fake their address and avoid the limits.
+- **Run one instance, with at least 512 MB of memory.** Rate limits are kept in memory, and reading a CV can use up to 256 MB.
+- **Tell it how to identify visitors.** Hosting services put a proxy in front, so without this all visitors share one rate limit. Set `CLIENT_IP_HEADER` to a header that the proxy always overwrites, such as `CF-Connecting-IP` behind Cloudflare. Don't use `X-Forwarded-For`: visitors can add to it and dodge the limits.
 - **Turn off request-body logging** in the host's proxy or monitoring tools, if they have it.
 
 ## MCP server

@@ -172,3 +172,22 @@ def test_location_lookups_are_shared_only_through_the_callers_cache(monkeypatch)
 
     search_jobs("key", "engineer", location="London")
     assert lookups == ["London", "London"]
+
+
+def test_no_matches_is_an_empty_result_not_an_error(monkeypatch):
+    error = "Google hasn't returned any results for this query."
+    monkeypatch.setattr("google_jobs_search.requests.get", lambda *a, **kw: _resp(json_data={"error": error}))
+    assert search_jobs("key", "engineer") == []
+
+
+def test_unsupported_countries_fail_before_spending_a_search(monkeypatch):
+    monkeypatch.setattr("google_jobs_search.requests.get", lambda *a, **kw: pytest.fail("should not search"))
+    with pytest.raises(GoogleJobsError, match="does not cover"):
+        search_jobs("key", "engineer", country="nz")
+
+
+def test_salary_text_is_kept(monkeypatch):
+    job = _job("1")
+    job["detected_extensions"]["salary"] = "\u00a360K a year"
+    monkeypatch.setattr("google_jobs_search.requests.get", lambda *a, **kw: _resp(json_data={"jobs_results": [job]}))
+    assert search_jobs("key", "engineer")[0].salary_text == "\u00a360K a year"

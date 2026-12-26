@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import BinaryIO, Optional, Union
 
 from pypdf import PdfReader
 
-ISOLATED_TIMEOUT_SECONDS = 20
+ISOLATED_TIMEOUT_SECONDS = 10
 ISOLATED_MAX_CHARS = 40_000  # about 15 dense pages; the CV is re-sent to Claude with every scoring batch
 ISOLATED_MEMORY_BYTES = 256 * 1024 * 1024
 
@@ -49,19 +50,21 @@ def extract_text_isolated(pdf_bytes: bytes) -> str:
         done = subprocess.run(
             [sys.executable, str(Path(__file__).resolve())],
             input=pdf_bytes,
-            capture_output=True,
+            stdout=subprocess.PIPE,  # bounded by ISOLATED_MAX_CHARS
+            stderr=subprocess.DEVNULL,  # not bounded, and can quote the CV
             timeout=ISOLATED_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         raise CVParseError("That PDF took too long to read. Try exporting it again as a simpler PDF.") from None
     if done.returncode == 2:
-        raise CVParseError(done.stderr.decode("utf-8", "replace").strip())
+        raise CVParseError(done.stdout.decode("utf-8", "replace").strip())
     if done.returncode != 0:
         raise CVParseError("That PDF could not be read. Try exporting it again.")
     return done.stdout.decode("utf-8", "replace")
 
 
 def _isolated_main() -> None:
+    logging.disable(logging.CRITICAL)  # pypdf logs malformed values in full, however large
     try:
         import resource
 
@@ -71,7 +74,7 @@ def _isolated_main() -> None:
     try:
         text = extract_text(io.BytesIO(sys.stdin.buffer.read()), max_chars=ISOLATED_MAX_CHARS)
     except CVParseError as exc:
-        sys.stderr.write(str(exc)[:500])
+        sys.stdout.buffer.write(str(exc)[:500].encode("utf-8", "replace"))
         sys.exit(2)
     sys.stdout.buffer.write(text.encode("utf-8", "replace"))
 

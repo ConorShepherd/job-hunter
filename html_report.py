@@ -7,7 +7,7 @@ import html as html_lib
 def _format_salary(row: dict) -> str:
     lo, hi = row.get("salary_min"), row.get("salary_max")
     if not lo and not hi:
-        return ""
+        return row.get("salary_text") or ""
     lo_str = f"{lo:,.0f}" if lo else "?"
     hi_str = f"{hi:,.0f}" if hi else "?"
     return f"{lo_str} - {hi_str}"
