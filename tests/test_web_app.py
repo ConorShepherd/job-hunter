@@ -12,7 +12,7 @@ from cv_extraction import JobCriteria
 from cv_parser import CVParseError, extract_text_isolated
 from job_scoring import ScoredJob
 from pipeline import SearchFailedError, SearchResult
-from web_limits import RateLimiter
+from web_limits import RateLimiter, client_id
 
 KEYS = {"anthropic_key": "ann-anthropic", "adzuna_app_id": "ann-id", "adzuna_app_key": "ann-adzuna"}
 PDF = b"%PDF-1.4 fake"
@@ -150,3 +150,69 @@ def test_isolated_parser_reports_unreadable_and_scanned_pdfs():
     writer.write(blank)
     with pytest.raises(CVParseError, match="No extractable text"):
         extract_text_isolated(blank.getvalue())
+
+
+def _pdf_with_text(characters):
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf (" + b"a" * characters + b") Tj ET")
+    page[NameObject("/Contents")] = content
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_isolated_parser_limits_text_inside_the_child():
+    assert extract_text_isolated(_pdf_with_text(100)) == "a" * 100
+    with pytest.raises(CVParseError, match="too long"):
+        extract_text_isolated(_pdf_with_text(50_000))
+
+
+def test_limits_apply_before_the_upload_is_read(client, monkeypatch):
+    monkeypatch.setattr(web_app, "search_limiter", RateLimiter(0, 60))
+    assert _search(client, cv=PDF + b"x" * web_app.MAX_BODY_BYTES).status_code == 429
+
+
+def test_uploads_are_capped_and_slots_released(client, monkeypatch):
+    monkeypatch.setattr(web_app, "upload_slots", threading.BoundedSemaphore(1))
+    assert _search(client, cv=b"nope").status_code == 400
+    assert _search(client, cv=PDF + b"x" * web_app.MAX_BODY_BYTES).status_code == 413
+    web_app.upload_slots.acquire()
+    assert _search(client).status_code == 503
+
+
+def test_stalled_uploads_time_out(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(web_app, "UPLOAD_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(web_app, "search_limiter", RateLimiter(100, 60))
+    sent = []
+
+    async def receive():
+        await asyncio.sleep(5)
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/search", "raw_path": b"/api/search", "query_string": b"",
+        "headers": [(b"content-type", b"multipart/form-data; boundary=x")], "client": ("1.2.3.4", 1),
+        "http_version": "1.1", "scheme": "http", "server": ("test", 80), "root_path": "",
+    }
+    asyncio.run(web_app.app(scope, receive, send))
+    assert sent[0]["status"] == 408
+
+
+def test_client_id_groups_ipv6_by_network():
+    assert client_id("2001:db8::1") == client_id("2001:db8::ffff")
+    assert client_id("2001:db8::1") != client_id("2001:db8:0:1::1")
+    assert client_id("::ffff:1.2.3.4") == client_id("1.2.3.4") == "1.2.3.4"

@@ -17,7 +17,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import functools
 import os
 import sys
 from dataclasses import asdict
@@ -44,7 +43,6 @@ def _miles_to_km(miles: int) -> int:
     return round(miles * 1.60934)
 
 
-@functools.lru_cache(maxsize=64)
 def _resolve_location(location: str) -> Optional[str]:
     """Resolve free text to a SerpApi canonical location name.
 
@@ -81,16 +79,26 @@ def search_jobs(
     distance: Optional[int] = None,
     country: Optional[str] = None,
     max_results: int = 100,
+    location_cache: Optional[dict[str, Optional[str]]] = None,
 ) -> list[JobListing]:
     """Query SerpApi's Google Jobs engine and return structured job listings.
 
     salary_min is not applied server-side (Google Jobs doesn't expose a reliable
     structured salary field to filter on) — results are returned unfiltered by
     salary; callers that need a floor should filter listings.salary_min themselves.
+
+    Pass the same `location_cache` dict to related calls to look each location up
+    only once. It belongs to the caller because locations can come from a CV, so
+    they must not outlive one person's search.
     """
     listings: list[JobListing] = []
     next_page_token = None
-    resolved_location = _resolve_location(location) if location else None
+    resolved_location = None
+    if location:
+        cache = location_cache if location_cache is not None else {}
+        if location not in cache:
+            cache[location] = _resolve_location(location)
+        resolved_location = cache[location]
 
     for _ in range(MAX_PAGES):
         if len(listings) >= max_results:

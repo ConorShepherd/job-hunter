@@ -2,14 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from google_jobs_search import GoogleJobsError, _resolve_location, search_jobs
-
-
-@pytest.fixture(autouse=True)
-def _clear_location_cache():
-    _resolve_location.cache_clear()
-    yield
-    _resolve_location.cache_clear()
+from google_jobs_search import GoogleJobsError, search_jobs
 
 
 def _job(job_id, title="Engineer", apply_link="https://example.com/apply"):
@@ -162,7 +155,7 @@ def test_resolve_location_omits_param_when_nothing_matches(monkeypatch):
     assert "location" not in captured["params"]
 
 
-def test_resolve_location_caches_repeat_lookups(monkeypatch):
+def test_location_lookups_are_shared_only_through_the_callers_cache(monkeypatch):
     lookups = []
 
     def fake_get(url, params, timeout):
@@ -172,7 +165,10 @@ def test_resolve_location_caches_repeat_lookups(monkeypatch):
         return _resp(json_data={"jobs_results": []})
 
     monkeypatch.setattr("google_jobs_search.requests.get", fake_get)
-    search_jobs("key", "engineer", location="London")
-    search_jobs("key", "designer", location="London")
+    cache = {}
+    search_jobs("key", "engineer", location="London", location_cache=cache)
+    search_jobs("key", "designer", location="London", location_cache=cache)
+    assert lookups == ["London"]
 
-    assert lookups == ["London"]  # second call hit the cache, not the network
+    search_jobs("key", "engineer", location="London")
+    assert lookups == ["London", "London"]

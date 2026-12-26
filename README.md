@@ -72,8 +72,8 @@ uvicorn web_app:app --reload     # then open http://localhost:8000
 To host it, build the `Dockerfile` on any service that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
 
 - **Always serve it over HTTPS.** Visitors send API keys to it.
-- **Run one instance.** Rate limits are kept in memory.
-- **Tell it about the proxy.** Hosting services put a proxy in front, so set `FORWARDED_ALLOW_IPS` to that proxy's address. Otherwise all visitors share one rate limit. Use `*` only if the container can't be reached except through the proxy.
+- **Run one instance, with at least 2 GB of memory.** Rate limits are kept in memory, and each of the 4 simultaneous searches can use up to 256 MB while it reads a CV.
+- **Tell it about the proxy.** Hosting services put a proxy in front, so set `FORWARDED_ALLOW_IPS` to that proxy's addresses or ranges. Otherwise all visitors share one rate limit. Never use `*`: it lets visitors fake their address and avoid the limits.
 - **Turn off request-body logging** in the host's proxy or monitoring tools, if they have it.
 
 ## MCP server

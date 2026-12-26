@@ -5,26 +5,34 @@ import io
 import subprocess
 import sys
 from pathlib import Path
-from typing import BinaryIO, Union
+from typing import BinaryIO, Optional, Union
 
 from pypdf import PdfReader
 
 ISOLATED_TIMEOUT_SECONDS = 20
-ISOLATED_MEMORY_BYTES = 512 * 1024 * 1024
+ISOLATED_MAX_CHARS = 40_000  # about 15 dense pages; the CV is re-sent to Claude with every scoring batch
+ISOLATED_MEMORY_BYTES = 256 * 1024 * 1024
 
 
 class CVParseError(RuntimeError):
     pass
 
 
-def extract_text(pdf: Union[str, BinaryIO]) -> str:
+def extract_text(pdf: Union[str, BinaryIO], max_chars: Optional[int] = None) -> str:
     name = f"'{pdf}'" if isinstance(pdf, str) else "the file"
     try:
         reader = PdfReader(pdf)
     except Exception as exc:
         raise CVParseError(f"Could not open {name} as a PDF: {exc}") from exc
 
-    text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+    pages: list[str] = []
+    length = 0
+    for page in reader.pages:
+        pages.append(page.extract_text() or "")
+        length += len(pages[-1])
+        if max_chars is not None and length > max_chars:
+            raise CVParseError("That CV is too long. Try a version under about 15 pages.")
+    text = "\n".join(pages).strip()
     if not text:
         raise CVParseError(f"No extractable text found in {name} (it may be a scanned/image-only PDF).")
     return text
@@ -34,7 +42,8 @@ def extract_text_isolated(pdf_bytes: bytes) -> str:
     """Parse a stranger's PDF in a separate, limited process.
 
     A crafted PDF can take unbounded time or memory, and a thread cannot be
-    stopped, so a server must not parse uploads in its own process.
+    stopped, so a server must not parse uploads in its own process. The length
+    limit applies inside the child, before the text reaches this process.
     """
     try:
         done = subprocess.run(
@@ -60,9 +69,9 @@ def _isolated_main() -> None:
     except (ImportError, ValueError, OSError):
         pass  # not available on Windows or macOS; the time limit still applies
     try:
-        text = extract_text(io.BytesIO(sys.stdin.buffer.read()))
+        text = extract_text(io.BytesIO(sys.stdin.buffer.read()), max_chars=ISOLATED_MAX_CHARS)
     except CVParseError as exc:
-        sys.stderr.write(str(exc))
+        sys.stderr.write(str(exc)[:500])
         sys.exit(2)
     sys.stdout.buffer.write(text.encode("utf-8", "replace"))
 

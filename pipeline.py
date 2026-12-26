@@ -59,6 +59,7 @@ class GoogleJobsSource:
     def __init__(self, api_key: str, country: Optional[str] = None):
         self.api_key = api_key
         self.country = country
+        self._locations: dict[str, Optional[str]] = {}
 
     def search(self, title, salary_min, location, max_results, distance=None):
         listings = google_jobs_search_jobs(
@@ -68,6 +69,7 @@ class GoogleJobsSource:
             distance=distance,
             country=self.country,
             max_results=max_results,
+            location_cache=self._locations,
         )
         if salary_min is None:
             return listings

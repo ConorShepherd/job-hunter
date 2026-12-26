@@ -1,6 +1,7 @@
 """ASGI middleware and limits that make the web app safe to expose publicly."""
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import defaultdict, deque
 from typing import Callable
@@ -70,6 +71,19 @@ class SecurityMiddleware:
                 "headers": [(b"content-type", b"application/json"), (b"connection", b"close")],
             })
             await send({"type": "http.response.body", "body": body})
+
+
+def client_id(address: str) -> str:
+    """The identity to rate limit. One IPv6 customer controls at least a whole /64, so count it as one."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network((ip, 64), strict=False))
+    return str(ip)
 
 
 class RateLimiter:
