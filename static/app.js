@@ -123,9 +123,7 @@ function problemWithForm() {
 function friendly(message) {
   const search = message.match(/^Searching \w+ for '(.*)'\.\.\.$/);
   if (search) return `Searching Google Jobs for ${search[1]}`;
-  const scoring = message.match(/(\d+) new to score/);
-  if (scoring) return `Scoring ${scoring[1]} jobs against your CV`;
-  return /^(Extracted|Using|Warning)/.test(message) ? null : message;
+  return /^(Extracted|Using|Warning)|already scored/.test(message) ? null : message;
 }
 
 async function* lines(stream) {
@@ -230,7 +228,7 @@ function showResults(result) {
   $("results-heading").textContent = jobs.length === 0 ? "No jobs found" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`;
   $("titles").textContent = (jobs.length ? "Searched for: " : "Try a wider commute or another location. Searched for: ") + result.titles.join(", ");
   $("warnings").textContent = result.warnings.length
-    ? `${result.warnings.length} ${result.warnings.length === 1 ? "search" : "searches"} failed, so some jobs may be missing. ${result.warnings[0]}` : "";
+    ? `Some jobs may be missing (${result.warnings.length} ${result.warnings.length === 1 ? "problem" : "problems"}). First problem: ${result.warnings[0]}` : "";
   $("controls").hidden = jobs.length === 0;
   renderJobs();
   $("results").hidden = false;

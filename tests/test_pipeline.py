@@ -1,3 +1,5 @@
+import base64
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -5,6 +7,7 @@ import pytest
 from adzuna_search import AdzunaError, JobListing
 from credentials import Credentials
 from cv_extraction import JobCriteria
+from google_jobs_search import GoogleJobsError
 from job_scoring import ScoredJob
 from pipeline import (
     DEFAULT_DISTANCE_MILES,
@@ -53,6 +56,21 @@ def test_dedupe_keeps_first_seen_order():
     result = dedupe(jobs)
 
     assert [j.id for j in result] == ["2", "1"]
+
+
+def _google_id(**fields):
+    return base64.b64encode(json.dumps(fields).encode()).decode().rstrip("=")
+
+
+def test_dedupe_recognises_a_google_job_found_by_two_searches():
+    jobs = [
+        _job(_google_id(htidocid="job-a", fc="search 1"), source="google_jobs"),
+        _job(_google_id(htidocid="job-a", fc="search two"), source="google_jobs"),
+        _job(_google_id(htidocid="job-b", fc="search two"), source="google_jobs"),
+        _job("not base64 json", source="google_jobs"),
+    ]
+
+    assert dedupe(jobs) == [jobs[0], jobs[2], jobs[3]]
 
 
 def test_dedupe_does_not_collide_ids_across_sources():
@@ -163,7 +181,7 @@ def _patch_claude(monkeypatch, keys_seen):
         keys_seen.append(api_key)
         return CRITERIA
 
-    def score(cv_text, listings, api_key, profile=None):
+    def score(cv_text, listings, api_key, profile=None, progress=None):
         keys_seen.append(api_key)
         return [ScoredJob(job=job, score=int(job.id), rationale="r") for job in listings]
 
@@ -231,3 +249,19 @@ def test_run_search_raises_when_every_search_fails(monkeypatch):
 
     with pytest.raises(SearchFailedError, match="bad key"):
         run_search("cv", Credentials("a", "b", "c"), SearchOptions())
+
+
+def test_run_search_keeps_jobs_found_before_a_search_failed(monkeypatch):
+    _patch_claude(monkeypatch, [])
+
+    def google(*args, **kwargs):
+        error = GoogleJobsError("SerpApi error 429")
+        error.partial = [_job("7", source="google_jobs")]
+        raise error
+
+    monkeypatch.setattr("pipeline.google_jobs_search_jobs", google)
+
+    result = run_search("cv", Credentials(anthropic_key="a", serpapi_key="s"), SearchOptions())
+
+    assert [sj.job.id for sj in result.scored] == ["7"]
+    assert "429" in result.warnings[0]
