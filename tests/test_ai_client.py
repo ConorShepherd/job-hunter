@@ -80,6 +80,18 @@ def test_the_key_goes_only_in_a_header_and_openai_does_not_store_the_cv(replies)
         assert call["allow_redirects"] is False
 
 
+def test_openai_commentary_beside_the_answer_is_ignored(replies):
+    def message(text, phase):
+        return {"type": "message", "phase": phase, "content": [{"type": "output_text", "text": text}]}
+
+    for output in (
+        [message("Scoring now.", "commentary"), message('{"ok": 1}', "final_answer")],
+        [message('{"ok": 1}', "final_answer"), message('{"ok": 2}', "commentary")],
+    ):
+        replies.queue.append((200, {"output": output}))
+        assert ask(OPENAI, "p", TOOL, 100) == {"ok": 1}
+
+
 def test_strict_schema_requires_everything_and_lets_optional_fields_be_null():
     original = {"type": "object", "required": ["a"], "properties": {
         "a": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "integer"}}}},

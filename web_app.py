@@ -134,12 +134,11 @@ def _number(data, name: str, low: int, high: int) -> Optional[int]:
 
 
 def _credentials(data) -> Credentials:
-    return Credentials(
-        **{
-            name: _text(data, name, MAX_KEY_CHARS)
-            for name in ("anthropic_key", "openai_key", "google_key", "serpapi_key")
-        }
-    )
+    ai_keys = {name: _text(data, name, MAX_KEY_CHARS) for name in ("anthropic_key", "openai_key", "google_key")}
+    # More than one would let a single rate-limited key check test several stolen keys.
+    if sum(map(bool, ai_keys.values())) > 1:
+        raise InvalidInput("Send a key for only one AI service.")
+    return Credentials(**ai_keys, serpapi_key=_text(data, "serpapi_key", MAX_KEY_CHARS))
 
 
 def _with_shared_adzuna(credentials: Credentials) -> Credentials:

@@ -90,6 +90,7 @@ def test_search_accepts_an_openai_or_google_key_instead(client, monkeypatch, nam
     [
         ({"serpapi_key": "s"}, PDF, "Anthropic, Google or OpenAI"),
         ({"anthropic_key": "a"}, PDF, "SerpApi key"),
+        ({**KEYS, "openai_key": "o"}, PDF, "only one AI service"),
         ({**KEYS, "country": "../"}, PDF, "too long"),
         ({**KEYS, "country": "G1"}, PDF, "two-letter"),
         ({**KEYS, "distance": "far"}, PDF, "whole number"),

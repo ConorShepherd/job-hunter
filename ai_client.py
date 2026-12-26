@@ -63,9 +63,10 @@ def _ask_openai(key: str, prompt: str, tool: dict, max_tokens: int) -> dict:
         }},
     })
     try:
-        parts = [part for item in data["output"] if item["type"] == "message" for part in item["content"]]
-        text = "".join(part["text"] for part in parts if part["type"] == "output_text")
-    except (KeyError, TypeError):
+        # This model sometimes adds a "commentary" message, which can be notes or a second copy of the answer.
+        messages = [item for item in data["output"] if item["type"] == "message" and item.get("phase") != "commentary"]
+        text = "".join(part["text"] for part in messages[-1]["content"] if part["type"] == "output_text")
+    except (KeyError, IndexError, TypeError):
         text = ""
     return _parse("openai", text)
 
