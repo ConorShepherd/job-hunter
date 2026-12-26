@@ -10,7 +10,7 @@ from typing import BinaryIO, Optional, Union
 
 from pypdf import PdfReader
 
-ISOLATED_TIMEOUT_SECONDS = 10
+ISOLATED_TIMEOUT_SECONDS = 20  # a free host may give a tenth of a CPU
 ISOLATED_MAX_CHARS = 40_000  # about 15 dense pages; the CV is re-sent to Claude with every scoring batch
 ISOLATED_MEMORY_BYTES = 256 * 1024 * 1024
 
