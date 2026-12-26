@@ -2,7 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from google_jobs_search import GoogleJobsError, search_jobs
+from google_jobs_search import GoogleJobsError, _resolve_location, search_jobs
 
 
 def _job(job_id, title="Engineer", apply_link="https://example.com/apply"):
@@ -220,3 +220,17 @@ def test_search_jobs_hands_over_earlier_pages_when_a_later_one_fails(monkeypatch
         search_jobs("key", "engineer", max_results=30)
 
     assert [job.id for job in failure.value.partial] == ["a"]
+
+
+def test_resolve_location_skips_places_in_other_countries(monkeypatch):
+    places = [
+        {"canonical_name": "Cambridge,England,United Kingdom", "country_code": "GB"},
+        {"canonical_name": "Cambridge,Massachusetts,United States", "country_code": "US"},
+    ]
+    monkeypatch.setattr(
+        "google_jobs_search.requests.get", lambda *a, **kw: Mock(json=lambda: places, raise_for_status=lambda: None)
+    )
+
+    assert _resolve_location("Cambridge", "us") == places[1]["canonical_name"]
+    assert _resolve_location("Cambridge", "uk") == places[0]["canonical_name"]
+    assert _resolve_location("Cambridge", "ca") is None

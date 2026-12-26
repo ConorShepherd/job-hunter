@@ -22,7 +22,7 @@ from pipeline import (
     filter_excluded_companies,
     resolve_country,
     resolve_distance,
-    resolve_location,
+    resolve_place,
     resolve_salary_min,
     run_search,
     titles_for_source,
@@ -99,12 +99,33 @@ def test_filter_excluded_companies_no_exclusions_returns_all():
     assert result == jobs
 
 
-def test_resolve_location_prefers_cli_value():
-    assert resolve_location("Austin", "Seattle") == "Austin"
+def _place(location=None, country=None, home="gb", **typed):
+    criteria = JobCriteria(["Engineer"], "Cheltenham", home, None, **typed)
+    return resolve_place(SearchOptions(location=location, country=country), criteria)
 
 
-def test_resolve_location_falls_back_to_suggestion():
-    assert resolve_location(None, "Seattle") == "Seattle"
+def test_a_typed_place_decides_the_country():
+    assert _place("New Zealand", typed_country="nz", typed_whole_country=True) == (None, "nz")
+    assert _place("Auckland", typed_country="nz") == ("Auckland", "nz")
+    assert _place("Leeds", typed_country="gb") == ("Leeds", "gb")
+
+
+def test_a_chosen_country_wins_over_the_typed_place():
+    assert _place("Cambridge", "us", typed_country="gb") == ("Cambridge", "us")
+    assert _place("Georgia", "us", typed_country="ge", typed_whole_country=True) == ("Georgia", "us")
+    assert _place("New Zealand", "nz", typed_country="nz", typed_whole_country=True) == (None, "nz")
+
+
+def test_a_typed_place_in_no_single_country_is_reported():
+    with pytest.raises(SearchFailedError, match="Europe"):
+        _place("Europe")
+
+
+def test_without_a_typed_place_the_cv_decides():
+    assert _place() == ("Cheltenham", "gb")
+    assert _place(country="nz") == (None, "nz")
+    assert _place(country="gb", home="uk") == ("Cheltenham", "gb")
+    assert _place(country="us", home=None) == ("Cheltenham", "us")
 
 
 def test_resolve_salary_min_prefers_cli_value_including_zero():
@@ -179,7 +200,7 @@ CRITERIA = JobCriteria(titles=["Engineer"], suggested_location=None, suggested_c
 
 
 def _patch_claude(monkeypatch, keys_seen):
-    def extract(cv_text, api_key, notes=None):
+    def extract(cv_text, api_key, notes=None, typed_location=None):
         keys_seen.append(api_key)
         return CRITERIA
 
@@ -360,3 +381,27 @@ def test_shared_adzuna_stops_after_one_timeout(monkeypatch):
         _shared_run(monkeypatch, criteria=JobCriteria(["A", "B"], None, "nz", None))
 
     assert len(calls) == 1
+
+
+def test_typed_location_reaches_claude_and_the_job_board(monkeypatch):
+    seen = {}
+
+    def extract(cv_text, api_key, notes=None, typed_location=None):
+        seen["typed"] = typed_location
+        return JobCriteria(["Engineer"], "Cheltenham", "gb", None, "nz", True)
+
+    def adzuna(app_id, app_key, title, **kwargs):
+        seen.update(kwargs)
+        return [_job("1")]
+
+    monkeypatch.setattr("pipeline.extract_job_criteria", extract)
+    monkeypatch.setattr("pipeline.search_jobs", adzuna)
+
+    result = run_search(
+        "cv", Credentials("a", "b", "c", "d"), SearchOptions(location="New Zealand", score=False),
+        adzuna_allow=lambda: True,
+    )
+
+    assert seen["typed"] == "New Zealand"
+    assert (seen["country"], seen["location"], seen["distance"]) == ("nz", None, None)
+    assert (result.country, result.location) == ("nz", None)

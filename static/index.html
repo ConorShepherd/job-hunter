@@ -57,11 +57,12 @@
         <div class="field">
           <label for="location">Location</label>
           <input id="location" name="location" type="text" maxlength="100" placeholder="From your CV">
+          <p class="hint">A town, city or country.</p>
         </div>
         <div class="field">
           <label for="country">Country</label>
-          <select id="country" name="country"><option value="">From your CV</option></select>
-          <p class="hint">Australia, New Zealand and Poland are searched on Adzuna only. If you pick a country other than your own, also tick that you would relocate.</p>
+          <select id="country" name="country"><option value="">From your location or CV</option></select>
+          <p class="hint">Australia, New Zealand and Poland are searched on Adzuna only. If you search outside your own country, also tick that you would relocate.</p>
         </div>
         <div class="field">
           <label for="distance">Furthest commute, in miles</label>
@@ -102,6 +103,7 @@
   <section id="results" aria-labelledby="results-heading" hidden>
     <h2 id="results-heading" tabindex="-1"></h2>
     <p id="new-count"></p>
+    <p id="place"></p>
     <p id="titles" class="hint"></p>
     <p id="warnings" class="hint"></p>
     <div class="pair" id="controls">
