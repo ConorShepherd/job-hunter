@@ -39,7 +39,7 @@
       <div class="field">
         <label for="serpapi_key">SerpApi key</label>
         <input id="serpapi_key" name="serpapi_key" type="password" autocomplete="off" spellcheck="false">
-        <p class="hint">Searches Google Jobs. The free plan includes 250 searches a month, and each run here uses up to 15. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
+        <p class="hint">Searches Google Jobs. The free plan includes 250 searches a month, and each run here uses up to 45. You can lower that below. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
         <p class="status" id="status-serpapi" role="status"></p>
       </div>
 
@@ -80,10 +80,20 @@
       </div>
     </details>
 
+    <div class="field">
+      <label for="max_results_per_title">How many jobs to look for</label>
+      <select id="max_results_per_title" name="max_results_per_title">
+        <option value="30" selected>Most jobs: up to 45 SerpApi searches</option>
+        <option value="20">More jobs: up to 30 SerpApi searches</option>
+        <option value="10">Quick look: up to 15 SerpApi searches</option>
+      </select>
+      <p class="hint">SerpApi's free plan allows 50 searches an hour, so leave an hour between big searches.</p>
+    </div>
+
     <div class="submit">
       <button type="submit" id="search">Find jobs</button>
       <button type="button" id="cancel" class="secondary" hidden>Stop</button>
-      <p class="hint">A search usually takes a minute or two and costs a few cents on your Anthropic account.</p>
+      <p class="hint">A big search can take several minutes. Scoring 200 jobs costs roughly 15 US cents on your Anthropic account.</p>
     </div>
     <p id="error" role="alert" hidden></p>
     <p id="progress" role="status" hidden></p>

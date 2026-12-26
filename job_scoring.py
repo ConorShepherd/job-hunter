@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 import anthropic
 
@@ -65,6 +65,7 @@ def score_jobs(
     listings: list[JobListing],
     api_key: str,
     profile: Optional[Profile] = None,
+    progress: Callable[[str], None] = lambda message: None,
 ) -> list[ScoredJob]:
     if not listings:
         return []
@@ -73,7 +74,13 @@ def score_jobs(
     scored: list[ScoredJob] = []
     for i in range(0, len(listings), MAX_JOBS_TO_SCORE):
         batch = listings[i : i + MAX_JOBS_TO_SCORE]
-        scored.extend(_score_batch(client, cv_text, batch, profile))
+        progress(f"Scoring jobs {i + 1} to {i + len(batch)} of {len(listings)}...")
+        try:
+            scored.extend(_score_batch(client, cv_text, batch, profile))
+        except JobScoringError:
+            if not scored:
+                raise
+            break  # keep what is already paid for; the caller can see that some are missing
 
     scored.sort(key=lambda sj: sj.score, reverse=True)
     return scored
@@ -102,7 +109,7 @@ def _score_batch(
     try:
         response = client.messages.create(
             model=MODEL,
-            max_tokens=4096,
+            max_tokens=8192,
             tools=[TOOL],
             tool_choice={"type": "tool", "name": "score_jobs"},
             messages=[
@@ -120,8 +127,17 @@ def _score_batch(
     except anthropic.APIError as exc:
         raise JobScoringError(f"Claude API error: {exc}") from exc
 
-    tool_use = next(block for block in response.content if block.type == "tool_use")
-    scores_by_index = {s["index"]: s for s in tool_use.input.get("scores", [])}
+    tool_use = next((block for block in response.content if block.type == "tool_use"), None)
+    entries = tool_use.input.get("scores") if tool_use else None
+    # Output can be cut short or malformed; skip bad entries instead of losing the good ones.
+    scores_by_index = {
+        s["index"]: s
+        for s in (entries if isinstance(entries, list) else [])
+        if isinstance(s, dict)
+        and isinstance(s.get("index"), int)
+        and isinstance(s.get("score"), int)
+        and isinstance(s.get("rationale"), str)
+    }
 
     return [
         ScoredJob(job=job, score=scores_by_index[i]["score"], rationale=scores_by_index[i]["rationale"])

@@ -7,6 +7,8 @@ lets one process serve several people without their keys or results mixing.
 """
 from __future__ import annotations
 
+import base64
+import json
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional, Protocol
 
@@ -84,11 +86,27 @@ def titles_for_source(source: JobSource, titles: list[str]) -> list[str]:
     return titles
 
 
+def _listing_key(job: JobListing) -> tuple[str, str]:
+    """Identify a listing across searches.
+
+    A Google Jobs id is base64 JSON that can include details of the search, so the
+    same job found under two titles gets two ids. Its htidocid names the job itself.
+    """
+    if job.source == "google_jobs":
+        try:
+            doc_id = json.loads(base64.b64decode(job.id + "=" * (-len(job.id) % 4)))["htidocid"]
+        except (ValueError, KeyError, TypeError, RecursionError):
+            doc_id = None
+        if isinstance(doc_id, str) and doc_id:
+            return (job.source, doc_id)
+    return (job.source, job.id)
+
+
 def dedupe(listings: list[JobListing]) -> list[JobListing]:
     seen = set()
     result = []
     for job in listings:
-        key = (job.source, job.id)
+        key = _listing_key(job)
         if key in seen:
             continue
         seen.add(key)
@@ -210,10 +228,11 @@ def run_search(
                     source.search(title, salary_min, location, options.max_results_per_title, distance=distance)
                 )
             except (AdzunaError, GoogleJobsError) as exc:
+                found.extend(getattr(exc, "partial", []))
                 warnings.append(f"search for '{title}' failed: {exc}")
                 progress(f"Warning: {warnings[-1]}")
 
-    if len(warnings) == attempts:
+    if len(warnings) == attempts and not found:
         raise SearchFailedError(f"every search failed. Last error: {warnings[-1]}")
 
     listings = dedupe(found)
@@ -223,6 +242,8 @@ def run_search(
     scored = None
     if options.score:
         scored = _get_scores(cv_text, cv_hash, listings, credentials, profile, use_cache, progress)
+        if len(scored) < len(listings):
+            warnings.append(f"{len(listings) - len(scored)} of {len(listings)} jobs could not be scored.")
     return SearchResult(criteria=criteria, listings=listings, scored=scored, warnings=warnings)
 
 
@@ -250,7 +271,7 @@ def _get_scores(cv_text, cv_hash, listings, credentials, profile, use_cache, pro
     progress(f"{len(scored)} jobs already scored (cached), {len(to_score)} new to score.")
 
     if to_score:
-        new = score_jobs(cv_text, to_score, credentials.anthropic_key, profile=profile)
+        new = score_jobs(cv_text, to_score, credentials.anthropic_key, profile=profile, progress=progress)
         scored.extend(new)
         if use_cache:
             known.update({f"{s.job.source}:{s.job.id}": {"score": s.score, "rationale": s.rationale} for s in new})

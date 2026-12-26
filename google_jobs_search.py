@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 from dataclasses import asdict
@@ -32,7 +33,7 @@ from credentials import redact
 API_BASE = "https://serpapi.com/search"
 LOCATIONS_API = "https://serpapi.com/locations.json"  # free, no api_key/credits needed
 RESULTS_PER_PAGE = 10  # fixed by SerpApi's google_jobs engine
-MAX_PAGES = 10  # safety bound on top of max_results
+MAX_PAGES = 10  # safety bound on top of max_results; each page is a billed search
 # https://serpapi.com/google-jobs-countries. Notably missing: Australia, New Zealand, Ireland and Poland.
 SUPPORTED_COUNTRIES = frozenset((
     "ae ag ai ao ar as at be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do "
@@ -43,7 +44,7 @@ SUPPORTED_COUNTRIES = frozenset((
 
 
 class GoogleJobsError(RuntimeError):
-    pass
+    partial: list[JobListing] = []  # listings from pages fetched before the failure
 
 
 def _miles_to_km(miles: int) -> int:
@@ -78,6 +79,26 @@ def _resolve_location(location: str) -> Optional[str]:
     return None
 
 
+def _fetch_page(params: dict, api_key: str) -> dict:
+    try:
+        response = requests.get(API_BASE, params=params, timeout=60)
+    except requests.RequestException as exc:
+        # str(exc) contains the full URL, api_key included. `from None` keeps it out of tracebacks too.
+        raise GoogleJobsError(f"Could not reach SerpApi ({type(exc).__name__}).") from None
+
+    if response.status_code == 401:
+        raise GoogleJobsError("SerpApi rejected the request (401). Check SERPAPI_API_KEY.")
+    if not response.ok:
+        raise GoogleJobsError(f"SerpApi error {response.status_code}: {redact(response.text, api_key)[:300]}")
+
+    data = response.json()
+    if "hasn't returned any results" in str(data.get("error", "")):
+        return {}  # how SerpApi reports a search with no matches
+    if data.get("error"):
+        raise GoogleJobsError(f"SerpApi error: {redact(str(data['error']), api_key)}")
+    return data
+
+
 def search_jobs(
     api_key: str,
     title: str,
@@ -110,7 +131,8 @@ def search_jobs(
             cache[location] = _resolve_location(location)
         resolved_location = cache[location]
 
-    for _ in range(MAX_PAGES):
+    # Pages often hold fewer than 10 jobs, so count pages: filling up to max_results could bill many more.
+    for _ in range(min(MAX_PAGES, math.ceil(max_results / RESULTS_PER_PAGE))):
         if len(listings) >= max_results:
             break
 
@@ -125,21 +147,10 @@ def search_jobs(
             params["next_page_token"] = next_page_token
 
         try:
-            response = requests.get(API_BASE, params=params, timeout=60)
-        except requests.RequestException as exc:
-            # str(exc) contains the full URL, api_key included. `from None` keeps it out of tracebacks too.
-            raise GoogleJobsError(f"Could not reach SerpApi ({type(exc).__name__}).") from None
-
-        if response.status_code == 401:
-            raise GoogleJobsError("SerpApi rejected the request (401). Check SERPAPI_API_KEY.")
-        if not response.ok:
-            raise GoogleJobsError(f"SerpApi error {response.status_code}: {redact(response.text, api_key)[:300]}")
-
-        data = response.json()
-        if "hasn't returned any results" in str(data.get("error", "")):
-            break  # how SerpApi reports a search with no matches
-        if data.get("error"):
-            raise GoogleJobsError(f"SerpApi error: {redact(str(data['error']), api_key)}")
+            data = _fetch_page(params, api_key)
+        except GoogleJobsError as exc:
+            exc.partial = listings  # earlier pages are already billed, so let the caller keep them
+            raise
 
         results = data.get("jobs_results", [])
         if not results:

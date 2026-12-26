@@ -191,3 +191,32 @@ def test_salary_text_is_kept(monkeypatch):
     job["detected_extensions"]["salary"] = "\u00a360K a year"
     monkeypatch.setattr("google_jobs_search.requests.get", lambda *a, **kw: _resp(json_data={"jobs_results": [job]}))
     assert search_jobs("key", "engineer")[0].salary_text == "\u00a360K a year"
+
+
+def test_search_jobs_bills_no_more_pages_than_max_results_needs(monkeypatch):
+    calls = []
+
+    def fake_get(url, params, timeout):
+        calls.append(params)
+        return _resp(json_data={
+            "jobs_results": [_job(f"job{len(calls)}")],  # a short page, with more to come
+            "serpapi_pagination": {"next_page_token": "more"},
+        })
+
+    monkeypatch.setattr("google_jobs_search.requests.get", fake_get)
+
+    assert len(search_jobs("key", "engineer", max_results=30)) == 3
+    assert len(calls) == 3
+
+
+def test_search_jobs_hands_over_earlier_pages_when_a_later_one_fails(monkeypatch):
+    pages = [
+        _resp(json_data={"jobs_results": [_job("a")], "serpapi_pagination": {"next_page_token": "more"}}),
+        _resp(status_code=429, text="hourly limit"),
+    ]
+    monkeypatch.setattr("google_jobs_search.requests.get", lambda url, params, timeout: pages.pop(0))
+
+    with pytest.raises(GoogleJobsError) as failure:
+        search_jobs("key", "engineer", max_results=30)
+
+    assert [job.id for job in failure.value.partial] == ["a"]

@@ -144,7 +144,7 @@ def _options(data) -> SearchOptions:
         location=_text(data, "location", 100),
         country=country,
         distance=_number(data, "distance", 1, 500),
-        max_results_per_title=_number(data, "max_results_per_title", 1, 20) or 10,
+        max_results_per_title=_number(data, "max_results_per_title", 1, 30) or 10,
     )
 
 

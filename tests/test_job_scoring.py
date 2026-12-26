@@ -1,8 +1,10 @@
 import types
 from unittest.mock import Mock
 
+import pytest
+
 from adzuna_search import JobListing
-from job_scoring import MAX_JOBS_TO_SCORE, score_jobs
+from job_scoring import MAX_JOBS_TO_SCORE, JobScoringError, ScoredJob, score_jobs
 from profile import Profile
 
 
@@ -147,3 +149,37 @@ def test_score_jobs_batches_large_result_sets_instead_of_dropping_them(monkeypat
     assert len(calls) == 2
     assert calls[0] == MAX_JOBS_TO_SCORE
     assert calls[1] == total - MAX_JOBS_TO_SCORE
+
+
+def _fail_from_batch(monkeypatch, failing):
+    calls = []
+
+    def score_batch(client, cv_text, batch, profile):
+        calls.append(batch)
+        if len(calls) >= failing:
+            raise JobScoringError("Claude API error: overloaded")
+        return [ScoredJob(job=job, score=80, rationale="ok") for job in batch]
+
+    monkeypatch.setattr("job_scoring._score_batch", score_batch)
+
+
+def test_score_jobs_keeps_finished_batches_when_a_later_one_fails(monkeypatch):
+    _fail_from_batch(monkeypatch, failing=2)
+
+    scored = score_jobs("cv text", [_job(str(i)) for i in range(MAX_JOBS_TO_SCORE + 1)], "fake-key")
+
+    assert len(scored) == MAX_JOBS_TO_SCORE
+
+
+def test_score_jobs_reports_a_failure_when_nothing_was_scored(monkeypatch):
+    _fail_from_batch(monkeypatch, failing=1)
+
+    with pytest.raises(JobScoringError):
+        score_jobs("cv text", [_job("1")], "fake-key")
+
+
+def test_score_jobs_skips_malformed_scores(monkeypatch):
+    scores = [{"index": 0}, "junk", {"index": 1, "score": 70, "rationale": "fine"}]
+    monkeypatch.setattr("job_scoring.anthropic.Anthropic", lambda api_key: _fake_client(scores))
+
+    assert [sj.job.id for sj in score_jobs("cv text", [_job("1"), _job("2")], "fake-key")] == ["2"]
