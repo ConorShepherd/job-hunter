@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import ipaddress
+import threading
 import time
-from collections import defaultdict, deque
-from typing import Callable
+from collections import Counter, defaultdict, deque
+from typing import Callable, Mapping
 
 SECURITY_HEADERS = {
     # The page can hold API keys, so nothing but its own files may run or be contacted.
@@ -26,17 +27,21 @@ class BodyTooLarge(Exception):
 
 
 class SecurityMiddleware:
-    """Adds the security headers and stops reading a request body past `max_body` bytes."""
+    """Adds the security headers and stops reading a request body past its path's limit.
 
-    def __init__(self, app, max_body: int):
+    Paths missing from `body_limits` may not send a body at all.
+    """
+
+    def __init__(self, app, body_limits: Mapping[str, int]):
         self.app = app
-        self.max_body = max_body
+        self.body_limits = body_limits
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        max_body = self.body_limits.get(scope["path"], 0)
         received = 0
         started = False
 
@@ -45,7 +50,7 @@ class SecurityMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_body:
+                if received > max_body:
                     raise BodyTooLarge
             return message
 
@@ -64,7 +69,7 @@ class SecurityMiddleware:
         except BodyTooLarge:
             if started:
                 raise
-            body = b'{"error": "That upload is too large. CVs can be up to 5 MB."}'
+            body = b'{"error": "That is too large. CVs can be up to 5 MB."}'
             await secured_send({
                 "type": "http.response.start",
                 "status": 413,
@@ -84,6 +89,29 @@ def client_id(address: str) -> str:
             return str(ip.ipv4_mapped)
         return str(ipaddress.ip_network((ip, 64), strict=False))
     return str(ip)
+
+
+class ConcurrencyLimiter:
+    """Allows `total` things at once, and `per_client` for any one client, so nobody can take every slot."""
+
+    def __init__(self, total: int, per_client: int):
+        self.total = total
+        self.per_client = per_client
+        self._active: Counter = Counter()
+        self._lock = threading.Lock()
+
+    def acquire(self, client: str) -> bool:
+        with self._lock:
+            if self._active.total() >= self.total or self._active[client] >= self.per_client:
+                return False
+            self._active[client] += 1
+            return True
+
+    def release(self, client: str) -> None:
+        with self._lock:
+            self._active[client] -= 1
+            if self._active[client] <= 0:
+                del self._active[client]
 
 
 class RateLimiter:
