@@ -1,0 +1,5 @@
+# Allow only what the image needs, so .env, CVs and profiles can never be copied in.
+*
+!*.py
+!requirements.txt
+!static

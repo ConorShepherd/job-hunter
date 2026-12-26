@@ -60,6 +60,9 @@ Adzuna and SerpApi take their keys in the query string, so a raw `requests` exce
 | `credentials.py` | One person's API keys, plus redaction of keys from error text | No |
 | `pipeline.py` | Orchestrates everything above: resolves precedence, runs multi-source search, dedupes, caches, scores | Calls into the above |
 | `find_jobs.py` | CLI over `pipeline.py`: arguments, printing, report output | Calls into the above |
+| `web_app.py` + `static/` | Public web app over `pipeline.py`, with visitors' own keys; streams progress as one JSON object per line | Calls into the above |
+| `web_limits.py` | Security headers, upload size limit and per-visitor rate limits for the web app | No |
+| `key_check.py` | Tests each supplied key with a free or minimal call | Lists models only (free) |
 | `mcp_server.py` | Exposes the same orchestration as two MCP tools | Calls into the above |
 
 ## What costs Claude credits

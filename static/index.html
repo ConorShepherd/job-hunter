@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Hunter</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Job Hunter</h1>
+    <p>Upload your CV. Get a shortlist of real openings, ranked by how well they fit you.</p>
+  </header>
+
+  <form id="search-form" novalidate>
+    <section aria-labelledby="cv-heading">
+      <h2 id="cv-heading">Your CV</h2>
+      <label class="file" for="cv">
+        <span id="cv-name">Choose a PDF</span>
+        <span class="hint">Up to 5 MB</span>
+      </label>
+      <input id="cv" name="cv" type="file" accept="application/pdf,.pdf" class="visually-hidden">
+    </section>
+
+    <section aria-labelledby="keys-heading">
+      <h2 id="keys-heading">Your API keys</h2>
+      <p>Searches run on your own accounts, so you need an Anthropic key and at least one job board.</p>
+
+      <div class="field">
+        <label for="anthropic_key">Anthropic key</label>
+        <input id="anthropic_key" name="anthropic_key" type="password" autocomplete="off" spellcheck="false">
+        <p class="hint">Reads your CV and scores each job. <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Get a key</a>. A Claude Pro or Max subscription does not include one.</p>
+        <p class="status" id="status-anthropic" role="status"></p>
+      </div>
+
+      <div class="pair">
+        <div class="field">
+          <label for="adzuna_app_id">Adzuna app ID</label>
+          <input id="adzuna_app_id" name="adzuna_app_id" type="password" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="adzuna_app_key">Adzuna app key</label>
+          <input id="adzuna_app_key" name="adzuna_app_key" type="password" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <p class="hint">Free. <a href="https://developer.adzuna.com/signup" target="_blank" rel="noopener">Get Adzuna keys</a></p>
+      <p class="status" id="status-adzuna" role="status"></p>
+
+      <div class="field">
+        <label for="serpapi_key">SerpApi key <span class="optional">optional with Adzuna</span></label>
+        <input id="serpapi_key" name="serpapi_key" type="password" autocomplete="off" spellcheck="false">
+        <p class="hint">Adds Google Jobs. Each search uses up to 15 of your SerpApi searches. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
+        <p class="status" id="status-serpapi" role="status"></p>
+      </div>
+
+      <div class="row">
+        <button type="button" id="check-keys" class="secondary">Check my keys</button>
+        <label class="check"><input type="checkbox" id="remember"> Remember keys and preferences in this browser</label>
+        <button type="button" id="forget" class="link" hidden>Forget them</button>
+      </div>
+      <p class="hint">Leave this off on a shared computer.</p>
+    </section>
+
+    <details>
+      <summary>Preferences</summary>
+      <div class="pair">
+        <div class="field">
+          <label for="location">Location</label>
+          <input id="location" name="location" type="text" maxlength="100" placeholder="From your CV">
+        </div>
+        <div class="field">
+          <label for="country">Country</label>
+          <select id="country" name="country"><option value="">From your CV</option></select>
+        </div>
+        <div class="field">
+          <label for="distance">Furthest commute, in miles</label>
+          <input id="distance" name="distance" type="number" min="1" max="500" placeholder="25">
+        </div>
+        <div class="field">
+          <label for="salary_min">Lowest salary</label>
+          <input id="salary_min" name="salary_min" type="number" min="0" max="10000000" placeholder="From your CV">
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" name="remote_ok" value="yes" checked> Remote roles are fine</label>
+      <label class="check"><input type="checkbox" name="willing_to_relocate" value="yes"> I would relocate for the right role</label>
+      <div class="field">
+        <label for="excluded_companies">Companies to leave out</label>
+        <input id="excluded_companies" name="excluded_companies" type="text" maxlength="1000" placeholder="Separate names with commas">
+      </div>
+      <div class="field">
+        <label for="notes">Anything else to consider</label>
+        <textarea id="notes" name="notes" rows="3" maxlength="1000" placeholder="For example: I want to move into product roles"></textarea>
+      </div>
+    </details>
+
+    <div class="submit">
+      <button type="submit" id="search">Find jobs</button>
+      <button type="button" id="cancel" class="secondary" hidden>Stop</button>
+      <p class="hint">A search usually takes a minute or two and costs a few cents on your Anthropic account.</p>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <p id="progress" role="status" hidden></p>
+  </form>
+
+  <section id="results" aria-labelledby="results-heading" hidden>
+    <div class="results-head">
+      <h2 id="results-heading" tabindex="-1"></h2>
+      <a class="adzuna" id="adzuna-label" href="https://www.adzuna.co.uk/" target="_blank" rel="noopener">Jobs by Adzuna</a>
+    </div>
+    <p id="titles" class="hint"></p>
+    <p id="warnings" class="hint"></p>
+    <div class="pair" id="controls">
+      <div class="field">
+        <label for="filter">Filter</label>
+        <input id="filter" type="search" placeholder="Title, company or location">
+      </div>
+      <div class="field">
+        <label for="sort">Sort by</label>
+        <select id="sort">
+          <option value="score">Best match</option>
+          <option value="salary">Highest salary</option>
+          <option value="company">Company</option>
+        </select>
+      </div>
+    </div>
+    <ol id="jobs"></ol>
+    <p id="no-match" hidden>No jobs match that filter.</p>
+  </section>
+
+  <footer>
+    <h2>What happens to your data</h2>
+    <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
+    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, salary and distance go to the job boards you use. Their own privacy policies apply.</p>
+  </footer>
+</main>
+</body>
+</html>

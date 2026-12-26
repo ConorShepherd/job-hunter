@@ -61,6 +61,21 @@ python find_jobs.py --cv resume.pdf --score --html --html-output my_matches.html
 
 Open the file in any browser — no server, no dependencies.
 
+## Web app
+
+`web_app.py` is a public version for other people. Each visitor enters their own API keys in the page. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores the keys in your `.env`.
+
+```bash
+uvicorn web_app:app --reload     # then open http://localhost:8000
+```
+
+To host it, build the `Dockerfile` on any service that runs containers and provides HTTPS. It listens on `PORT` (8080 by default) and needs no secrets.
+
+- **Always serve it over HTTPS.** Visitors send API keys to it.
+- **Run one instance.** Rate limits are kept in memory.
+- **Tell it about the proxy.** Hosting services put a proxy in front, so set `FORWARDED_ALLOW_IPS` to that proxy's address. Otherwise all visitors share one rate limit. Use `*` only if the container can't be reached except through the proxy.
+- **Turn off request-body logging** in the host's proxy or monitoring tools, if they have it.
+
 ## MCP server
 
 `mcp_server.py` exposes two tools over MCP: `search_adzuna_jobs` (single-title search) and `find_jobs_from_cv` (the full CV → titles → multi-source search → dedupe → score pipeline, with the same caching and profile behavior as the CLI). Pass `html_output="path.html"` to `find_jobs_from_cv` to also write the HTML report alongside the structured result.

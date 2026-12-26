@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from dataclasses import dataclass, asdict
 from typing import Optional
@@ -62,6 +63,9 @@ def search_jobs(
     commute time) — Adzuna's own default is narrow (exact-area matching), so pass
     this explicitly to catch commutable-but-not-local areas.
     """
+    if not re.fullmatch(r"[a-z]{2}", country):  # goes into the URL path, and can come from a CV
+        raise AdzunaError("Country must be a two-letter lowercase code, such as 'gb'.")
+
     listings: list[JobListing] = []
     page = 1
 

@@ -149,6 +149,7 @@ class SearchResult:
     listings: list[JobListing]
     scored: Optional[list[ScoredJob]] = None  # None when scoring was not requested
     warnings: list[str] = field(default_factory=list)
+    country: str = ""  # the country actually searched; salaries are in its currency
 
     def rows(self) -> list[dict]:
         if self.scored is None:
@@ -221,7 +222,7 @@ def run_search(
     scored = None
     if options.score:
         scored = _get_scores(cv_text, cv_hash, listings, credentials, profile, use_cache, progress)
-    return SearchResult(criteria=criteria, listings=listings, scored=scored, warnings=warnings)
+    return SearchResult(criteria=criteria, listings=listings, scored=scored, warnings=warnings, country=country)
 
 
 def _get_criteria(cv_text, cv_hash, credentials, notes, use_cache, progress) -> JobCriteria:
