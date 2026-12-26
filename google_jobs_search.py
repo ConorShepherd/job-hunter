@@ -5,7 +5,7 @@ SerpApi aggregates Google Jobs, which itself pulls from many underlying boards
 (Indeed, LinkedIn, ZipRecruiter, company sites, etc.) in one query — broad
 coverage, but the SerpApi quota is far more limited than Adzuna's free
 tier (each page of results is a billed "search"), so this is used sparingly
-elsewhere in the app (see GOOGLE_JOBS_MAX_TITLES in find_jobs.py).
+elsewhere in the app (see GOOGLE_JOBS_MAX_TITLES in pipeline.py).
 
 Setup:
     1. Get a key at https://serpapi.com (paid plans; small free tier)
@@ -28,6 +28,7 @@ import requests
 from dotenv import load_dotenv
 
 from adzuna_search import JobListing, print_table
+from credentials import redact
 
 API_BASE = "https://serpapi.com/search"
 LOCATIONS_API = "https://serpapi.com/locations.json"  # free, no api_key/credits needed
@@ -105,16 +106,20 @@ def search_jobs(
         if next_page_token:
             params["next_page_token"] = next_page_token
 
-        response = requests.get(API_BASE, params=params, timeout=60)
+        try:
+            response = requests.get(API_BASE, params=params, timeout=60)
+        except requests.RequestException as exc:
+            # str(exc) contains the full URL, api_key included. `from None` keeps it out of tracebacks too.
+            raise GoogleJobsError(f"Could not reach SerpApi ({type(exc).__name__}).") from None
 
         if response.status_code == 401:
             raise GoogleJobsError("SerpApi rejected the request (401). Check SERPAPI_API_KEY.")
         if not response.ok:
-            raise GoogleJobsError(f"SerpApi error {response.status_code}: {response.text[:300]}")
+            raise GoogleJobsError(f"SerpApi error {response.status_code}: {redact(response.text, api_key)[:300]}")
 
         data = response.json()
         if data.get("error"):
-            raise GoogleJobsError(f"SerpApi error: {data['error']}")
+            raise GoogleJobsError(f"SerpApi error: {redact(str(data['error']), api_key)}")
 
         results = data.get("jobs_results", [])
         if not results:

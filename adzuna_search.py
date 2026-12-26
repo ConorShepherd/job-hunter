@@ -22,6 +22,8 @@ import json
 import requests
 from dotenv import load_dotenv
 
+from credentials import redact
+
 API_BASE = "https://api.adzuna.com/v1/api/jobs"
 
 
@@ -79,7 +81,11 @@ def search_jobs(
             params["distance"] = distance
 
         url = f"{API_BASE}/{country}/search/{page}"
-        response = requests.get(url, params=params, timeout=60)
+        try:
+            response = requests.get(url, params=params, timeout=60)
+        except requests.RequestException as exc:
+            # str(exc) contains the full URL, app_key included. `from None` keeps it out of tracebacks too.
+            raise AdzunaError(f"Could not reach Adzuna ({type(exc).__name__}).") from None
 
         if response.status_code == 401:
             raise AdzunaError(
@@ -87,7 +93,7 @@ def search_jobs(
             )
         if not response.ok:
             raise AdzunaError(
-                f"Adzuna API error {response.status_code}: {response.text[:300]}"
+                f"Adzuna API error {response.status_code}: {redact(response.text, app_id, app_key)[:300]}"
             )
 
         data = response.json()

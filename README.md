@@ -13,9 +13,9 @@ cp .env.example .env
 
 Fill in `.env`:
 
-- `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` — free at [developer.adzuna.com](https://developer.adzuna.com/)
+- `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` — free at [developer.adzuna.com](https://developer.adzuna.com/). CV search needs at least one job board, so these are optional if you set `SERPAPI_API_KEY`.
 - `ANTHROPIC_API_KEY` — from [console.anthropic.com](https://console.anthropic.com) (Settings → API Keys). This is a separate, pay-as-you-go product from a Claude Pro/Max subscription.
-- `SERPAPI_API_KEY` — optional. From [serpapi.com](https://serpapi.com) (paid; small free tier). Adds Google Jobs, which aggregates many underlying boards in one query. Only your top few CV-derived titles are searched through this source (`GOOGLE_JOBS_MAX_TITLES` in `find_jobs.py`) to protect the quota — see ARCHITECTURE.md.
+- `SERPAPI_API_KEY` — optional. From [serpapi.com](https://serpapi.com) (paid; small free tier). Adds Google Jobs, which aggregates many underlying boards in one query. Only your top few CV-derived titles are searched through this source (`GOOGLE_JOBS_MAX_TITLES` in `pipeline.py`) to protect the quota — see ARCHITECTURE.md.
 
 Optionally set up a saved profile (commute radius, salary floor, excluded companies):
 
@@ -36,7 +36,7 @@ python google_jobs_search.py --title "data engineer" --location London --distanc
 
 ### CV-driven search
 
-Give it a CV PDF instead of a title. Claude infers candidate search titles, a suggested location, country, and salary floor from the CV; each title is searched against every enabled source (Adzuna, plus Google Jobs if `SERPAPI_API_KEY` is set — capped to your top few titles) and the results are deduped.
+Give it a CV PDF instead of a title. Claude infers candidate search titles, a suggested location, country, and salary floor from the CV; each title is searched against every source you have keys for (Adzuna and/or Google Jobs — the latter capped to your top few titles) and the results are deduped.
 
 ```bash
 python find_jobs.py --cv resume.pdf

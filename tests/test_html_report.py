@@ -73,3 +73,12 @@ def test_write_report_includes_result_count_in_heading(tmp_path):
     content = path.read_text(encoding="utf-8")
     assert "My Jobs" in content
     assert "2 results" in content
+
+
+def test_non_web_urls_are_not_clickable(tmp_path):
+    path = tmp_path / "r.html"
+    write_report([{"title": "Engineer", "url": "javascript:alert(1)"}], path=str(path))
+
+    content = path.read_text(encoding="utf-8")
+    assert "Engineer" in content
+    assert "javascript:" not in content
