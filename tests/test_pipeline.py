@@ -3,6 +3,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 from adzuna_search import AdzunaError, JobListing
 from credentials import Credentials
@@ -16,6 +17,7 @@ from pipeline import (
     GoogleJobsSource,
     SearchFailedError,
     SearchOptions,
+    build_sources,
     dedupe,
     filter_excluded_companies,
     resolve_country,
@@ -265,3 +267,96 @@ def test_run_search_keeps_jobs_found_before_a_search_failed(monkeypatch):
 
     assert [sj.job.id for sj in result.scored] == ["7"]
     assert "429" in result.warnings[0]
+
+
+def _shared_run(monkeypatch, country="nz", allow=lambda: True, criteria=CRITERIA, options=None):
+    monkeypatch.setattr("pipeline.extract_job_criteria", lambda *a, **kw: criteria)
+    credentials = Credentials("anthropic", "owner-adzuna-id", "owner-adzuna-key", "serp")
+    options = options or SearchOptions(country=country, score=False)
+    return run_search("cv", credentials, options, adzuna_allow=allow)
+
+
+def test_only_job_boards_that_cover_the_country_are_searched():
+    credentials = Credentials("a", "b", "c", "d")
+
+    def names(country):
+        return [type(source).__name__ for source in build_sources(credentials, country)]
+
+    assert names("nz") == ["AdzunaSource"]
+    assert names("jp") == ["GoogleJobsSource"]
+    assert names("gb") == names("uk") == ["AdzunaSource", "GoogleJobsSource"]
+    assert build_sources(credentials, "uk")[0].country == "gb"
+    assert names("ie") == []
+
+
+def test_a_country_no_board_covers_is_reported(monkeypatch):
+    with pytest.raises(SearchFailedError, match="covers this country"):
+        _shared_run(monkeypatch, country="ie")
+
+
+def test_choosing_another_country_drops_the_cvs_town(monkeypatch):
+    calls = []
+    monkeypatch.setattr("pipeline.search_jobs", lambda *a, **kw: calls.append(kw) or [])
+    criteria = JobCriteria(["Engineer"], "Cheltenham", "gb", 50000)
+
+    _shared_run(monkeypatch, criteria=criteria)
+    _shared_run(monkeypatch, criteria=criteria, options=SearchOptions(country="nz", location="Auckland", score=False))
+
+    assert (calls[0]["location"], calls[0]["distance"]) == (None, None)
+    assert (calls[1]["location"], calls[1]["distance"]) == ("Auckland", DEFAULT_DISTANCE_MILES)
+    assert "salary_min" not in calls[0]
+
+
+def test_shared_adzuna_spends_one_request_per_title_and_stops_at_the_limit(monkeypatch):
+    requests_made = []
+
+    def get(url, params, timeout):
+        requests_made.append(url)
+        results = [{"id": f"{len(requests_made)}-{i}", "title": "Engineer"} for i in range(params["results_per_page"])]
+        return Mock(status_code=200, ok=True, json=lambda: {"count": 900, "results": results})
+
+    monkeypatch.setattr("adzuna_search.requests.get", get)
+    left = iter([True, True, False])
+    criteria = JobCriteria(["A", "B", "C", "D"], None, "nz", None)
+
+    result = _shared_run(
+        monkeypatch, allow=lambda: next(left), criteria=criteria,
+        options=SearchOptions(country="nz", max_results_per_title=30, score=False),
+    )
+
+    assert len(requests_made) == 2
+    assert len(result.listings) == 60
+    assert len(result.warnings) == 1 and "daily limit" in result.warnings[0]
+
+
+@pytest.mark.parametrize("status, attempts", [(429, 1), (401, 1), (500, 2)])
+def test_shared_adzuna_errors_say_nothing_about_the_owners_account(monkeypatch, status, attempts):
+    calls = []
+
+    def get(url, params, timeout):
+        calls.append(url)
+        return Mock(status_code=status, ok=False, text="account owner@example.com")
+
+    monkeypatch.setattr("adzuna_search.requests.get", get)
+    criteria = JobCriteria(["A", "B"], None, "nz", None)
+
+    with pytest.raises(SearchFailedError) as error:
+        _shared_run(monkeypatch, criteria=criteria)
+
+    assert len(calls) == attempts
+    assert "owner" not in str(error.value) and "ADZUNA_APP" not in str(error.value)
+
+
+def test_shared_adzuna_stops_after_one_timeout(monkeypatch):
+    calls = []
+
+    def get(url, params, timeout):
+        calls.append(url)
+        raise requests.Timeout("slow")
+
+    monkeypatch.setattr("adzuna_search.requests.get", get)
+
+    with pytest.raises(SearchFailedError, match="could not be reached"):
+        _shared_run(monkeypatch, criteria=JobCriteria(["A", "B"], None, "nz", None))
+
+    assert len(calls) == 1

@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 from credentials import redact
 
 API_BASE = "https://api.adzuna.com/v1/api/jobs"
+SUPPORTED_COUNTRIES = frozenset("at au be br ca ch de es fr gb in it mx nl nz pl sg us za".split())
 
 
 @dataclass
@@ -44,7 +45,21 @@ class JobListing:
 
 
 class AdzunaError(RuntimeError):
-    pass
+    status: Optional[int] = None  # HTTP status, when Adzuna answered
+
+
+def _error(message: str, status: int) -> AdzunaError:
+    error = AdzunaError(message)
+    error.status = status
+    return error
+
+
+def _stated_salary(job: dict) -> str:
+    """The employer's own salary, or "" when there is none or it is Adzuna's estimate."""
+    if str(job.get("salary_is_predicted", "0")) == "1":
+        return ""
+    amounts = sorted({round(job[key]) for key in ("salary_min", "salary_max") if job.get(key)})
+    return " to ".join(f"{amount:,}" for amount in amounts)
 
 
 def search_jobs(
@@ -57,12 +72,15 @@ def search_jobs(
     country: str = "us",
     max_results: int = 20,
     results_per_page: int = 20,
+    max_pages: Optional[int] = None,
 ) -> list[JobListing]:
     """Query the Adzuna search endpoint and return structured job listings.
 
     `distance` is a radius in miles around `location` ("as the crow flies", not
     commute time) — Adzuna's own default is narrow (exact-area matching), so pass
     this explicitly to catch commutable-but-not-local areas.
+
+    Each page is one request against the quota; `max_pages` caps them.
     """
     if not re.fullmatch(r"[a-z]{2}", country):  # goes into the URL path, and can come from a CV
         raise AdzunaError("Country must be a two-letter lowercase code, such as 'gb'.")
@@ -70,7 +88,7 @@ def search_jobs(
     listings: list[JobListing] = []
     page = 1
 
-    while len(listings) < max_results:
+    while len(listings) < max_results and (max_pages is None or page <= max_pages):
         params = {
             "app_id": app_id,
             "app_key": app_key,
@@ -93,12 +111,11 @@ def search_jobs(
             raise AdzunaError(f"Could not reach Adzuna ({type(exc).__name__}).") from None
 
         if response.status_code == 401:
-            raise AdzunaError(
-                "Adzuna rejected the request (401). Check ADZUNA_APP_ID / ADZUNA_APP_KEY."
-            )
+            raise _error("Adzuna rejected the request (401). Check ADZUNA_APP_ID / ADZUNA_APP_KEY.", 401)
         if not response.ok:
-            raise AdzunaError(
-                f"Adzuna API error {response.status_code}: {redact(response.text, app_id, app_key)[:300]}"
+            raise _error(
+                f"Adzuna API error {response.status_code}: {redact(response.text, app_id, app_key)[:300]}",
+                response.status_code,
             )
 
         data = response.json()
@@ -119,6 +136,7 @@ def search_jobs(
                     description=(job.get("description") or "").strip(),
                     id=job.get("id", ""),
                     source="adzuna",
+                    salary_text=_stated_salary(job),
                 )
             )
             if len(listings) >= max_results:

@@ -114,6 +114,22 @@ class ConcurrencyLimiter:
                 del self._active[client]
 
 
+class SharedQuota:
+    """Shares one daily quota between clients, capping each so nobody can use it all.
+
+    In memory, so it starts again when the host restarts; the provider's own limit is the backstop.
+    """
+
+    def __init__(self, total: int, per_client: int, clock: Callable[[], float] = time.monotonic):
+        self._total = RateLimiter(total, 86400, clock)
+        self._per_client = RateLimiter(per_client, 86400, clock)
+        self._lock = threading.Lock()  # searches run in threads, and RateLimiter is not thread-safe
+
+    def allow(self, client: str) -> bool:
+        with self._lock:
+            return self._per_client.allow(client) and self._total.allow("everyone")
+
+
 class RateLimiter:
     """Allows `limit` calls per client in a sliding window. In memory, so run a single worker."""
 

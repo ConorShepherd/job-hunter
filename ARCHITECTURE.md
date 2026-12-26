@@ -108,7 +108,7 @@ Google Jobs' equivalent, `lrad`, is in **kilometers**, not miles — see the Goo
 
 ## Job sources
 
-`pipeline.py` defines a small `JobSource` protocol (`search(title, salary_min, location, max_results, distance=None) -> list[JobListing]`) implemented by `AdzunaSource` and `GoogleJobsSource`. Each wraps its module's `search_jobs()` function and produces the same shared `JobListing` shape. A source is only used when its keys are supplied (`build_sources()`), and any one source is enough.
+`pipeline.py` defines a small `JobSource` protocol (`search(title, salary_min, location, max_results, distance=None) -> list[JobListing]`) implemented by `AdzunaSource` and `GoogleJobsSource`. Each wraps its module's `search_jobs()` function and produces the same shared `JobListing` shape. A source is only used when its keys are supplied and it covers the country (`build_sources()`), and any one source is enough.
 
 Dedup (`pipeline.dedupe()`) and scoring correlation both key on the source as well as the `id`, since IDs from different sources can coincidentally collide — see the scoring-correlation gotcha above for how this interacts with Google Jobs' very different ID shape. A Google Jobs ID can also include details of the search, so dedup uses the `htidocid` inside it when there is one; otherwise one job found under two titles would be scored and shown twice.
 
@@ -116,7 +116,9 @@ Adding another source is a matter of writing one more module with a `search_jobs
 
 ### Adzuna
 
-Works as documented. No known issues.
+The web app uses `SharedAdzunaSource`, because its Adzuna key belongs to the host and is shared: one request per title, a daily quota, and no Adzuna error text shown to visitors. The CLI and MCP server use `AdzunaSource` with your own key.
+
+Adzuna marks salaries it estimated itself. They are used for scoring but left out of `salary_text`, because showing them needs separate attribution.
 
 ### Google Jobs (via SerpApi)
 

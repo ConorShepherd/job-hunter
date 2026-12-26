@@ -4,11 +4,11 @@ const STORAGE_KEY = "job-hunter";
 const SEEN_KEY = "job-hunter-seen";
 const MAX_SEEN = 5000; // a few hundred KB, well inside the browser's limit for one site
 const KEY_FIELDS = ["anthropic_key", "serpapi_key"];
-// Same list as SUPPORTED_COUNTRIES in google_jobs_search.py, without the duplicate "uk".
+// SUPPORTED_COUNTRIES in google_jobs_search.py and adzuna_search.py together, without the duplicate "uk".
 const COUNTRIES = (
-  "ae ag ai ao ar as at be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do " +
+  "ae ag ai ao ar as at au be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do " +
   "dz ec eg es fr ga gb gh gm gr gt gy hk hn ht id in iq it jm jo jp kw lk ly ma ml mu mx my mz na ng " +
-  "ni nl om pa pe ph pk pr ps pt py qa ru rw sa sg sl sn sr st sv td tg th tn tt tw ug us uy vc ve vi " +
+  "ni nl nz om pa pe ph pk pl pr ps pt py qa ru rw sa sg sl sn sr st sv td tg th tn tt tw ug us uy vc ve vi " +
   "vn za zm zw "
 ).trim().split(" ");
 
@@ -168,8 +168,8 @@ function problemWithForm() {
 
 // Pipeline progress names its internals; say the same thing in the visitor's terms.
 function friendly(message) {
-  const search = message.match(/^Searching \w+ for '(.*)'\.\.\.$/);
-  if (search) return `Searching Google Jobs for ${search[1]}`;
+  const search = message.match(/^Searching (\w+) for '(.*)'\.\.\.$/);
+  if (search) return `Searching ${search[1].includes("Adzuna") ? "Adzuna" : "Google Jobs"} for ${search[2]}`;
   return /^(Extracted|Using|Warning)|already scored/.test(message) ? null : message;
 }
 
@@ -232,6 +232,21 @@ function element(tag, className, text) {
   return node;
 }
 
+// Google Jobs says "3 days ago"; Adzuna gives a timestamp.
+function postedText(created) {
+  return /^\d{4}-\d\d-\d\dT/.test(created)
+    ? new Date(created).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : created;
+}
+
+// Adzuna's terms require this label and link on each of its listings, at least 116 by 23 pixels.
+function adzunaLabel() {
+  const link = element("a", "adzuna", "Jobs by Adzuna");
+  link.href = "https://www.adzuna.co.uk";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
 function jobItem(job) {
   const item = element("li", job.isNew === false ? "job seen" : "job");
   const score = element("div", "score", job.score);
@@ -249,8 +264,9 @@ function jobItem(job) {
     heading.textContent = job.title;
   }
   if (job.isNew) heading.append(" ", element("span", "badge", "New"));
-  const details = [job.isNew === false && "Seen before", job.salary_text, job.created && `Posted ${job.created}`].filter(Boolean).join(" · ");
+  const details = [job.isNew === false && "Seen before", job.salary_text, job.created && `Posted ${postedText(job.created)}`].filter(Boolean).join(" · ");
   body.append(heading, element("p", "", `${job.company}, ${job.location}`), element("p", "", job.rationale), element("p", "meta", details));
+  if (job.source === "adzuna") body.append(adzunaLabel());
   item.append(score, body);
   return item;
 }

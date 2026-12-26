@@ -13,9 +13,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional, Protocol
 
 import cache as disk_cache
+from adzuna_search import SUPPORTED_COUNTRIES as ADZUNA_COUNTRIES
 from adzuna_search import AdzunaError, JobListing, search_jobs
 from credentials import Credentials
 from cv_extraction import JobCriteria, extract_job_criteria
+from google_jobs_search import SUPPORTED_COUNTRIES as GOOGLE_JOBS_COUNTRIES
 from google_jobs_search import GoogleJobsError
 from google_jobs_search import search_jobs as google_jobs_search_jobs
 from job_scoring import ScoredJob, score_jobs
@@ -55,6 +57,42 @@ class AdzunaSource:
             country=self.country,
             max_results=max_results,
         )
+
+
+class SourceUnavailable(RuntimeError):
+    """This source cannot answer any more searches in this run, so skip its remaining titles."""
+
+
+class SharedAdzunaSource:
+    """Adzuna on the site owner's key, which every visitor shares.
+
+    Spends one request per title, asks `allow` before each one, and never passes
+    on Adzuna's own error text, which is about the owner's account.
+    """
+
+    def __init__(self, app_id: str, app_key: str, country: str, allow: Callable[[], bool]):
+        self.app_id = app_id
+        self.app_key = app_key
+        self.country = country
+        self.allow = allow
+
+    def search(self, title, salary_min, location, max_results, distance=None):
+        # salary_min is ignored: here it is only a guess from the CV, perhaps in another currency.
+        if not self.allow():
+            raise SourceUnavailable("Adzuna's shared daily limit has been reached. Try again tomorrow.")
+        try:
+            return search_jobs(
+                self.app_id, self.app_key, title, location=location, distance=distance, country=self.country,
+                max_results=max_results, results_per_page=max_results, max_pages=1,
+            )
+        except AdzunaError as exc:
+            if exc.status == 429:
+                raise SourceUnavailable("Adzuna's shared limit has been reached. Try again later.") from None
+            if exc.status in (401, 403):
+                raise SourceUnavailable("Adzuna did not accept this site's key.") from None
+            if exc.status is None:  # unreachable or hanging; every further title could wait a minute too
+                raise SourceUnavailable("Adzuna could not be reached. Try again later.") from None
+            raise AdzunaError("Adzuna could not run this search.") from None
 
 
 class GoogleJobsSource:
@@ -176,12 +214,16 @@ class SearchResult:
         return [{**asdict(sj.job), "score": sj.score, "rationale": sj.rationale} for sj in self.scored]
 
 
-def build_sources(credentials: Credentials, country: str) -> list[JobSource]:
-    """One source per set of keys supplied, so any single job board is enough to search."""
+def build_sources(
+    credentials: Credentials, country: str, adzuna_allow: Optional[Callable[[], bool]] = None
+) -> list[JobSource]:
+    """One source per set of keys supplied that covers the country, so any single job board is enough."""
     sources: list[JobSource] = []
-    if credentials.has_adzuna:
-        sources.append(AdzunaSource(credentials.adzuna_app_id, credentials.adzuna_app_key, country))
-    if credentials.serpapi_key:
+    adzuna_country = "gb" if country == "uk" else country
+    if credentials.has_adzuna and adzuna_country in ADZUNA_COUNTRIES:
+        keys = (credentials.adzuna_app_id, credentials.adzuna_app_key, adzuna_country)
+        sources.append(SharedAdzunaSource(*keys, adzuna_allow) if adzuna_allow else AdzunaSource(*keys))
+    if credentials.serpapi_key and country in GOOGLE_JOBS_COUNTRIES:
         sources.append(GoogleJobsSource(credentials.serpapi_key, country))
     return sources
 
@@ -193,11 +235,15 @@ def run_search(
     profile: Optional[Profile] = None,
     use_cache: bool = False,
     progress: Callable[[str], None] = lambda message: None,
+    adzuna_allow: Optional[Callable[[], bool]] = None,
 ) -> SearchResult:
     """Run the whole pipeline for one person.
 
     `use_cache` reads and writes the local disk cache, which holds CV-derived
     data, so it is off unless a single-user entry point asks for it.
+
+    `adzuna_allow` marks the Adzuna key as shared between people. It is called
+    before each Adzuna request and returns whether that request may be made.
     """
     credentials.require_for_cv_search()
 
@@ -211,15 +257,23 @@ def run_search(
     )
     country = resolve_country(options.country, criteria.suggested_country)
     distance = resolve_distance(options.distance, profile.max_commute_miles if profile else None)
+    home = criteria.suggested_country
+    if options.country and home and options.country != home and not options.location:
+        location = None  # the CV's town is in another country, so search the whole of the chosen one
+    if location is None:
+        distance = None  # a radius needs a centre
     progress(f"Extracted titles: {criteria.titles}")
     progress(
-        f"Using location: {location!r}, salary_min: {salary_min!r}, country: {country!r}, distance: {distance} miles"
+        f"Using location: {location!r}, salary_min: {salary_min!r}, country: {country!r}, distance (miles): {distance}"
     )
 
     found: list[JobListing] = []
     warnings: list[str] = []
     attempts = 0
-    for source in build_sources(credentials, country):
+    sources = build_sources(credentials, country, adzuna_allow)
+    if not sources:
+        raise SearchFailedError(f"No available job board covers this country ({country}).")
+    for source in sources:
         for title in titles_for_source(source, criteria.titles):
             attempts += 1
             progress(f"Searching {type(source).__name__} for '{title}'...")
@@ -231,6 +285,10 @@ def run_search(
                 found.extend(getattr(exc, "partial", []))
                 warnings.append(f"search for '{title}' failed: {exc}")
                 progress(f"Warning: {warnings[-1]}")
+            except SourceUnavailable as exc:
+                warnings.append(str(exc))
+                progress(f"Warning: {warnings[-1]}")
+                break
 
     if len(warnings) == attempts and not found:
         raise SearchFailedError(f"every search failed. Last error: {warnings[-1]}")
