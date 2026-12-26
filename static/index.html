@@ -27,7 +27,7 @@
 
     <section aria-labelledby="keys-heading">
       <h2 id="keys-heading">Your API keys</h2>
-      <p>Searches run on your own accounts, so you need a key for each of these services. Adzuna is searched too, with no key from you.</p>
+      <p>You need an Anthropic key. A SerpApi key is optional, and finds more jobs in more countries.</p>
 
       <div class="field">
         <label for="anthropic_key">Anthropic key</label>
@@ -37,9 +37,9 @@
       </div>
 
       <div class="field">
-        <label for="serpapi_key">SerpApi key</label>
+        <label for="serpapi_key">SerpApi key (optional)</label>
         <input id="serpapi_key" name="serpapi_key" type="password" autocomplete="off" spellcheck="false">
-        <p class="hint">Searches Google Jobs. The free plan includes 250 searches a month, and each run here uses up to 45. You can lower that below. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
+        <p class="hint">Adds Google Jobs. Without it, only Adzuna is searched, which covers the UK, US, Australia, New Zealand and 15 other countries and has a daily limit shared by everyone here. SerpApi's free plan includes 250 searches a month, and each run here uses up to 45. You can lower that below. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
         <p class="status" id="status-serpapi" role="status"></p>
       </div>
 
@@ -88,7 +88,7 @@
         <option value="20">More jobs: up to 30 SerpApi searches</option>
         <option value="10">Quick look: up to 15 SerpApi searches</option>
       </select>
-      <p class="hint">SerpApi's free plan allows 50 searches an hour, so leave an hour between big searches.</p>
+      <p class="hint">The SerpApi figures apply only if you add that key. Its free plan allows 50 searches an hour, so leave an hour between big searches.</p>
     </div>
 
     <div class="submit">
@@ -128,7 +128,7 @@
     <h2>What happens to your data</h2>
     <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
     <p>After each search, the title, company and location of every job found are saved in your browser, so the next search can show which jobs are new. This list is not sent to the server. <button type="button" id="forget-seen" class="link" hidden>Forget jobs I've seen</button> <span id="forget-seen-done" role="status"></span></p>
-    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to SerpApi, which searches Google Jobs, and to Adzuna in the countries it covers. Their own privacy policies apply.</p>
+    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to Adzuna in the countries it covers, and to SerpApi, which searches Google Jobs, if you add that key. Their own privacy policies apply.</p>
   </footer>
 </main>
 </body>

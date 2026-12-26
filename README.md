@@ -63,7 +63,7 @@ Open the file in any browser — no server, no dependencies.
 
 ## Web app
 
-`web_app.py` is a public version for other people. Each visitor enters their own Anthropic and SerpApi keys in the page, and it searches Google Jobs. It also searches Adzuna if the server has `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` set, which adds Australia, New Zealand and Poland. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores every other key in the server's environment.
+`web_app.py` is a public version for other people. Each visitor enters their own Anthropic key in the page. It searches Adzuna if the server has `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` set, and Google Jobs if the visitor adds a SerpApi key, which is optional when Adzuna is set up. Keys and CVs are used in memory for one search, and never saved, logged or cached on the server. It ignores every other key in the server's environment.
 
 All visitors share the Adzuna key, so the app caps its use per day, in total and per visitor (`adzuna_quota` in `web_app.py`). [Adzuna's terms](https://developer.adzuna.com/docs/terms_of_service) allow this on a free, public site as long as each of its listings carries the Adzuna label and link.
 

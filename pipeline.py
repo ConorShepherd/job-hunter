@@ -284,6 +284,8 @@ def run_search(
     attempts = 0
     sources = build_sources(credentials, country, adzuna_allow)
     if not sources:
+        if not credentials.serpapi_key and country in GOOGLE_JOBS_COUNTRIES:
+            raise SearchFailedError(f"Adzuna does not cover this country ({country}). Add a SerpApi key to search it.")
         raise SearchFailedError(f"No available job board covers this country ({country}).")
     for source in sources:
         for title in titles_for_source(source, criteria.titles):

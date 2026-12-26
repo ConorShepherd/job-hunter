@@ -78,6 +78,7 @@ def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
 @pytest.mark.parametrize(
     "data, cv, message",
     [
+        ({"serpapi_key": "s"}, PDF, "Anthropic key"),
         ({"anthropic_key": "a"}, PDF, "SerpApi key"),
         ({**KEYS, "country": "../"}, PDF, "too long"),
         ({**KEYS, "country": "G1"}, PDF, "two-letter"),
@@ -91,6 +92,14 @@ def test_search_rejects_bad_input_before_spending_anything(client, monkeypatch, 
     response = _search(client, data, cv)
     assert response.status_code == 400
     assert message in response.json()["error"]
+
+
+def test_serpapi_key_is_optional_when_the_site_has_adzuna(client, monkeypatch):
+    monkeypatch.setenv("ADZUNA_APP_ID", "host-id")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "host-key")
+    monkeypatch.setattr(web_app, "run_search", lambda *a, **kw: _result())
+    response = _search(client, {"anthropic_key": "a", "serpapi_key": ""})
+    assert _events(response)[-1]["type"] == "result"
 
 
 def test_oversized_uploads_are_refused(client):

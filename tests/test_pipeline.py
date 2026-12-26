@@ -405,3 +405,13 @@ def test_typed_location_reaches_claude_and_the_job_board(monkeypatch):
     assert seen["typed"] == "New Zealand"
     assert (seen["country"], seen["location"], seen["distance"]) == ("nz", None, None)
     assert (result.country, result.location) == ("nz", None)
+
+
+def test_without_serpapi_the_visitor_is_told_which_key_would_help(monkeypatch):
+    monkeypatch.setattr("pipeline.extract_job_criteria", lambda *a, **kw: CRITERIA)
+    credentials = Credentials("anthropic", "id", "key")
+
+    with pytest.raises(SearchFailedError, match="Add a SerpApi key"):
+        run_search("cv", credentials, SearchOptions(country="jp", score=False))
+    with pytest.raises(SearchFailedError, match="No available job board"):
+        run_search("cv", credentials, SearchOptions(country="ie", score=False))

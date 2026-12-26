@@ -206,8 +206,10 @@ async def api_search(request: Request):
     ):
         try:
             credentials = _credentials(form)
-            if not credentials.anthropic_key or not credentials.serpapi_key:
-                raise InvalidInput("Add your Anthropic key and your SerpApi key.")
+            if not credentials.anthropic_key:
+                raise InvalidInput("Add your Anthropic key.")
+            if not credentials.serpapi_key and not _with_shared_adzuna(credentials).has_adzuna:
+                raise InvalidInput("Add your SerpApi key. This site has no other job board set up.")
             options = _options(form)
             profile = _profile(form)
         except InvalidInput as exc:

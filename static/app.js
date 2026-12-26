@@ -176,7 +176,6 @@ function problemWithForm() {
   if (!$("cv").files.length) return ["Choose your CV first.", "cv"];
   if ($("cv").files[0].size > 5 * 1024 * 1024) return ["That CV is over 5 MB. Choose a smaller PDF.", "cv"];
   if (!$("anthropic_key").value.trim()) return ["Add your Anthropic key.", "anthropic_key"];
-  if (!$("serpapi_key").value.trim()) return ["Add your SerpApi key.", "serpapi_key"];
   return null;
 }
 
