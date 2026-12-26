@@ -3,7 +3,8 @@
 const STORAGE_KEY = "job-hunter";
 const SEEN_KEY = "job-hunter-seen";
 const MAX_SEEN = 5000; // a few hundred KB, well inside the browser's limit for one site
-const KEY_FIELDS = ["anthropic_key", "serpapi_key"];
+const AI_NAMES = { anthropic: "Anthropic", google: "Google", openai: "OpenAI" };
+const KEY_FIELDS = [...Object.keys(AI_NAMES).map((provider) => `${provider}_key`), "serpapi_key"];
 // SUPPORTED_COUNTRIES in google_jobs_search.py and adzuna_search.py together, without the duplicate "uk".
 const COUNTRIES = (
   "ae ag ai ao ar as at au be bf bh bi bj bo br bs bz ca cd cf cg ch ci cl cm co cr cu cv de dj dk dm do " +
@@ -105,10 +106,27 @@ function forgetSeen() {
   $("forget-seen-done").textContent = "Forgotten.";
 }
 
+/* Choosing an AI provider */
+
+function showAiKey() {
+  for (const provider of Object.keys(AI_NAMES)) $(`field-${provider}`).hidden = provider !== $("ai_provider").value;
+}
+
+// Only the chosen provider's key leaves the browser, even if others are remembered. The server uses the one it gets.
+function isUnused(name) {
+  return name === "ai_provider" || Object.keys(AI_NAMES).some((provider) => name === `${provider}_key` && provider !== $("ai_provider").value);
+}
+
+function searchData() {
+  const data = new FormData(form);
+  for (const name of [...data.keys()]) if (isUnused(name)) data.delete(name);
+  return data;
+}
+
 /* Checking keys */
 
 function clearStatuses() {
-  for (const provider of ["anthropic", "serpapi"]) $(`status-${provider}`).textContent = "";
+  for (const provider of [...Object.keys(AI_NAMES), "serpapi"]) $(`status-${provider}`).textContent = "";
 }
 
 async function errorFrom(response) {
@@ -118,7 +136,7 @@ async function errorFrom(response) {
 async function checkKeys() {
   showError("");
   clearStatuses();
-  const keys = Object.fromEntries(KEY_FIELDS.map((name) => [name, $(name).value.trim()]));
+  const keys = Object.fromEntries(KEY_FIELDS.filter((name) => !isUnused(name)).map((name) => [name, $(name).value.trim()]));
   if (!Object.values(keys).some(Boolean)) return showError("Enter a key first.");
   $("check-keys").disabled = true;
   $("check-keys").textContent = "Checking...";
@@ -175,7 +193,8 @@ function setRunning(controller) {
 function problemWithForm() {
   if (!$("cv").files.length) return ["Choose your CV first.", "cv"];
   if ($("cv").files[0].size > 5 * 1024 * 1024) return ["That CV is over 5 MB. Choose a smaller PDF.", "cv"];
-  if (!$("anthropic_key").value.trim()) return ["Add your Anthropic key.", "anthropic_key"];
+  const provider = $("ai_provider").value;
+  if (!$(`${provider}_key`).value.trim()) return [`Add your ${AI_NAMES[provider]} key.`, `${provider}_key`];
   return null;
 }
 
@@ -216,7 +235,7 @@ async function search(event) {
   showProgress("Sending your CV");
   let finished = false;
   try {
-    const response = await fetch("/api/search", { method: "POST", body: new FormData(form), signal: controller.signal });
+    const response = await fetch("/api/search", { method: "POST", body: searchData(), signal: controller.signal });
     if (!response.ok) return showError(await errorFrom(response));
     for await (const line of lines(response.body)) {
       const update = JSON.parse(line);
@@ -327,6 +346,7 @@ function showResults(result) {
 
 form.addEventListener("submit", search);
 $("location").addEventListener("change", moveTypedCountry); // before the form's own listener saves
+$("ai_provider").addEventListener("change", showAiKey);
 form.addEventListener("change", save);
 $("cv").addEventListener("change", () => { $("cv-name").textContent = $("cv").files[0]?.name || "Choose a PDF"; });
 $("check-keys").addEventListener("click", checkKeys);
@@ -336,4 +356,5 @@ $("cancel").addEventListener("click", () => running?.abort());
 $("filter").addEventListener("input", renderJobs);
 $("sort").addEventListener("change", renderJobs);
 restore();
+showAiKey();
 showForgetSeen();

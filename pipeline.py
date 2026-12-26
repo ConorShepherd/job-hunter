@@ -326,7 +326,7 @@ def _get_criteria(cv_text, credentials, notes, typed_location, use_cache, progre
     if cached is not None:
         progress("Using cached CV criteria (pass --no-cache to force re-extraction).")
         return cached
-    criteria = extract_job_criteria(cv_text, credentials.anthropic_key, notes=notes, typed_location=typed_location)
+    criteria = extract_job_criteria(cv_text, credentials.ai, notes=notes, typed_location=typed_location)
     if use_cache:
         disk_cache.save_cached_criteria(cv_hash, criteria)
     return criteria
@@ -345,7 +345,7 @@ def _get_scores(cv_text, cv_hash, listings, credentials, profile, use_cache, pro
     progress(f"{len(scored)} jobs already scored (cached), {len(to_score)} new to score.")
 
     if to_score:
-        new = score_jobs(cv_text, to_score, credentials.anthropic_key, profile=profile, progress=progress)
+        new = score_jobs(cv_text, to_score, credentials.ai, profile=profile, progress=progress)
         scored.extend(new)
         if use_cache:
             known.update({f"{s.job.source}:{s.job.id}": {"score": s.score, "rationale": s.rationale} for s in new})

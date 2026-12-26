@@ -134,12 +134,11 @@ def _number(data, name: str, low: int, high: int) -> Optional[int]:
 
 
 def _credentials(data) -> Credentials:
-    return Credentials(
-        **{
-            name: _text(data, name, MAX_KEY_CHARS)
-            for name in ("anthropic_key", "serpapi_key")
-        }
-    )
+    ai_keys = {name: _text(data, name, MAX_KEY_CHARS) for name in ("anthropic_key", "openai_key", "google_key")}
+    # More than one would let a single rate-limited key check test several stolen keys.
+    if sum(map(bool, ai_keys.values())) > 1:
+        raise InvalidInput("Send a key for only one AI service.")
+    return Credentials(**ai_keys, serpapi_key=_text(data, "serpapi_key", MAX_KEY_CHARS))
 
 
 def _with_shared_adzuna(credentials: Credentials) -> Credentials:
@@ -206,8 +205,8 @@ async def api_search(request: Request):
     ):
         try:
             credentials = _credentials(form)
-            if not credentials.anthropic_key:
-                raise InvalidInput("Add your Anthropic key.")
+            if not credentials.ai:
+                raise InvalidInput("Add a key for Anthropic, Google or OpenAI.")
             if not credentials.serpapi_key and not _with_shared_adzuna(credentials).has_adzuna:
                 raise InvalidInput("Add your SerpApi key. This site has no other job board set up.")
             options = _options(form)

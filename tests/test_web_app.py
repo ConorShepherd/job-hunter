@@ -75,11 +75,22 @@ def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
     assert "ann-" not in response.text and "host-" not in response.text
 
 
+@pytest.mark.parametrize("name, provider", [("openai_key", "openai"), ("google_key", "google")])
+def test_search_accepts_an_openai_or_google_key_instead(client, monkeypatch, name, provider):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
+    seen = {}
+    monkeypatch.setattr(web_app, "run_search", lambda cv, credentials, *a, **kw: seen.update(ai=credentials.ai) or _result())
+    assert _events(_search(client, {name: "ann-ai", "serpapi_key": "ann-serpapi"}))[-1]["type"] == "result"
+    assert (seen["ai"].provider, seen["ai"].key) == (provider, "ann-ai")
+    assert "ann-ai" not in repr(seen["ai"])
+
+
 @pytest.mark.parametrize(
     "data, cv, message",
     [
-        ({"serpapi_key": "s"}, PDF, "Anthropic key"),
+        ({"serpapi_key": "s"}, PDF, "Anthropic, Google or OpenAI"),
         ({"anthropic_key": "a"}, PDF, "SerpApi key"),
+        ({**KEYS, "openai_key": "o"}, PDF, "only one AI service"),
         ({**KEYS, "country": "../"}, PDF, "too long"),
         ({**KEYS, "country": "G1"}, PDF, "two-letter"),
         ({**KEYS, "distance": "far"}, PDF, "whole number"),
