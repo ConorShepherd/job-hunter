@@ -6,7 +6,6 @@ from dataclasses import asdict, dataclass
 import anthropic
 import requests
 
-from adzuna_search import AdzunaError, search_jobs
 from credentials import Credentials
 
 SERPAPI_ACCOUNT_URL = "https://serpapi.com/account.json"  # free: does not count towards the quota
@@ -23,10 +22,6 @@ def check_keys(credentials: Credentials) -> dict[str, dict]:
     checks = {}
     if credentials.anthropic_key:
         checks["anthropic"] = _check_anthropic(credentials.anthropic_key)
-    if credentials.has_adzuna:
-        checks["adzuna"] = _check_adzuna(credentials)
-    elif credentials.adzuna_app_id or credentials.adzuna_app_key:
-        checks["adzuna"] = KeyStatus(False, "Adzuna needs both the app ID and the app key.")
     if credentials.serpapi_key:
         checks["serpapi"] = _check_serpapi(credentials.serpapi_key)
     return {name: asdict(status) for name, status in checks.items()}
@@ -44,17 +39,6 @@ def _check_anthropic(api_key: str) -> KeyStatus:
     except (UnicodeEncodeError, ValueError):
         return KeyStatus(False, "This does not look like an Anthropic key.")
     return KeyStatus(True, "Key accepted.")
-
-
-def _check_adzuna(credentials: Credentials) -> KeyStatus:
-    try:
-        search_jobs(
-            credentials.adzuna_app_id, credentials.adzuna_app_key, "engineer",
-            country="gb", max_results=1, results_per_page=1,
-        )
-    except AdzunaError as exc:
-        return KeyStatus(False, "Adzuna did not accept these keys." if "401" in str(exc) else str(exc))
-    return KeyStatus(True, "Keys accepted.")
 
 
 def _check_serpapi(api_key: str) -> KeyStatus:

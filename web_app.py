@@ -5,6 +5,9 @@ Keys and CVs arrive in the request body, live in memory for one search, and are
 never logged, cached or written to disk. This module must never read API keys
 from the environment: the host's keys must not pay for visitors' searches.
 
+Only Google Jobs is offered here. Adzuna works in the CLI, but its terms do not
+cover a shared site, so leave it out until Adzuna has agreed to one.
+
 Run locally:
     uvicorn web_app:app --reload
 """
@@ -13,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import traceback
 from contextlib import asynccontextmanager
@@ -28,7 +32,7 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, S
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from credentials import Credentials, MissingCredentialsError
+from credentials import Credentials
 from cv_extraction import CVExtractionError
 from cv_parser import CVParseError, extract_text_isolated
 from job_scoring import JobScoringError
@@ -44,7 +48,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
 MAX_KEY_CHARS = 300
 MAX_NOTES_CHARS = 1_000
-MAX_CONCURRENT_SEARCHES = 4  # each may parse a PDF in up to 256 MB
+MAX_CONCURRENT_SEARCHES = 4
 MAX_CONCURRENT_UPLOADS = 10  # each may hold MAX_BODY_BYTES in memory
 UPLOAD_TIMEOUT_SECONDS = 60
 
@@ -55,9 +59,11 @@ search_limiter = RateLimiter(limit=20, window_seconds=3600)
 # Checks are limited too, or the site could be used to test stolen keys in bulk.
 key_check_limiter = RateLimiter(limit=20, window_seconds=3600)
 search_slots = threading.BoundedSemaphore(MAX_CONCURRENT_SEARCHES)
+# PDFs are read one at a time, because each may use up to 256 MB on a host with 512 MB.
+parse_lock = threading.Lock()
 upload_slots = threading.BoundedSemaphore(MAX_CONCURRENT_UPLOADS)
 
-EXPECTED_ERRORS = (MissingCredentialsError, CVParseError, CVExtractionError, SearchFailedError, JobScoringError)
+EXPECTED_ERRORS = (CVParseError, CVExtractionError, SearchFailedError, JobScoringError)
 
 
 class InvalidInput(ValueError):
@@ -85,7 +91,10 @@ async def receiving_body():
 
 
 def _client(request: Request) -> str:
-    # Behind a proxy this is only the visitor's address if uvicorn trusts that proxy; see README.
+    # Behind a proxy the connection comes from the proxy, so the host says which header to trust; see README.
+    header = os.environ.get("CLIENT_IP_HEADER")
+    if header and request.headers.get(header):
+        return client_id(request.headers[header].strip())
     return client_id(request.client.host) if request.client else "unknown"
 
 
@@ -122,7 +131,7 @@ def _credentials(data) -> Credentials:
     return Credentials(
         **{
             name: _text(data, name, MAX_KEY_CHARS)
-            for name in ("anthropic_key", "adzuna_app_id", "adzuna_app_key", "serpapi_key")
+            for name in ("anthropic_key", "serpapi_key")
         }
     )
 
@@ -133,7 +142,6 @@ def _options(data) -> SearchOptions:
         raise InvalidInput("country must be a two-letter code.")
     return SearchOptions(
         location=_text(data, "location", 100),
-        salary_min=_number(data, "salary_min", 0, 10_000_000),
         country=country,
         distance=_number(data, "distance", 1, 500),
         max_results_per_title=_number(data, "max_results_per_title", 1, 20) or 10,
@@ -182,10 +190,11 @@ async def api_search(request: Request):
     async with receiving_body(), request.form(max_files=1, max_fields=20, max_part_size=16 * 1024) as form:
         try:
             credentials = _credentials(form)
-            credentials.require_for_cv_search()
+            if not credentials.anthropic_key or not credentials.serpapi_key:
+                raise InvalidInput("Add your Anthropic key and your SerpApi key.")
             options = _options(form)
             profile = _profile(form)
-        except (InvalidInput, MissingCredentialsError) as exc:
+        except InvalidInput as exc:
             return _error(str(exc), 400)
         cv = form.get("cv")
         if cv is None or isinstance(cv, str):
@@ -223,13 +232,13 @@ def _start_search(cv_bytes, credentials, options, profile) -> AsyncIterator[str]
     def work() -> None:
         try:
             progress("Reading your CV...")
-            cv_text = extract_text_isolated(cv_bytes)
+            with parse_lock:
+                cv_text = extract_text_isolated(cv_bytes)
             progress("Working out which job titles to search for...")
             result = run_search(cv_text, credentials, options, profile=profile, progress=progress)
             emit({
                 "type": "result",
                 "titles": result.criteria.titles,
-                "country": result.country,
                 "warnings": result.warnings,
                 "jobs": [{k: v for k, v in row.items() if k != "description"} for row in result.rows()],
             })

@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import threading
 
 import pytest
@@ -10,11 +11,12 @@ import web_app
 from adzuna_search import JobListing
 from cv_extraction import JobCriteria
 from cv_parser import CVParseError, extract_text_isolated
+from google_jobs_search import SUPPORTED_COUNTRIES
 from job_scoring import ScoredJob
 from pipeline import SearchFailedError, SearchResult
 from web_limits import RateLimiter, client_id
 
-KEYS = {"anthropic_key": "ann-anthropic", "adzuna_app_id": "ann-id", "adzuna_app_key": "ann-adzuna"}
+KEYS = {"anthropic_key": "ann-anthropic", "serpapi_key": "ann-serpapi"}
 PDF = b"%PDF-1.4 fake"
 
 
@@ -36,12 +38,13 @@ def _events(response):
 
 def _result():
     job = JobListing("Engineer", "Acme", "London", 1, 2, "2026-01-01", "https://x.test", "long text", "1", "adzuna")
-    return SearchResult(JobCriteria(["Engineer"], None, None, None), [job], [ScoredJob(job, 90, "fits")], country="gb")
+    return SearchResult(JobCriteria(["Engineer"], None, None, None), [job], [ScoredJob(job, 90, "fits")])
 
 
 def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
-    monkeypatch.setenv("SERPAPI_API_KEY", "host-key")
+    monkeypatch.setenv("ADZUNA_APP_ID", "host-key")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "host-key")
     seen = {}
 
     def run_search(cv_text, credentials, options, profile, progress, use_cache=False):
@@ -50,11 +53,12 @@ def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
         return _result()
 
     monkeypatch.setattr(web_app, "run_search", run_search)
-    response = _search(client, {**KEYS, "country": "gb", "distance": "40", "excluded_companies": "Foo, Bar"})
+    response = _search(client, {**KEYS, "adzuna_app_id": "x", "adzuna_app_key": "x", "country": "gb", "distance": "40", "excluded_companies": "Foo, Bar"})
     events = _events(response)
 
     assert seen["credentials"].anthropic_key == "ann-anthropic"
-    assert seen["credentials"].serpapi_key is None
+    assert seen["credentials"].serpapi_key == "ann-serpapi"
+    assert not seen["credentials"].has_adzuna
     assert seen["options"].country == "gb"
     assert seen["profile"].max_commute_miles == 40
     assert seen["profile"].excluded_companies == ["Foo", "Bar"]
@@ -67,7 +71,7 @@ def test_search_uses_the_visitors_keys_and_preferences(client, monkeypatch):
 @pytest.mark.parametrize(
     "data, cv, message",
     [
-        ({"anthropic_key": "a"}, PDF, "job board"),
+        ({"anthropic_key": "a"}, PDF, "SerpApi key"),
         ({**KEYS, "country": "../"}, PDF, "too long"),
         ({**KEYS, "country": "G1"}, PDF, "two-letter"),
         ({**KEYS, "distance": "far"}, PDF, "whole number"),
@@ -216,3 +220,24 @@ def test_client_id_groups_ipv6_by_network():
     assert client_id("2001:db8::1") == client_id("2001:db8::ffff")
     assert client_id("2001:db8::1") != client_id("2001:db8:0:1::1")
     assert client_id("::ffff:1.2.3.4") == client_id("1.2.3.4") == "1.2.3.4"
+
+
+def test_visitors_are_told_apart_by_the_configured_header(client, monkeypatch):
+    monkeypatch.setattr(web_app, "key_check_limiter", RateLimiter(1, 60))
+    monkeypatch.setattr(web_app, "check_keys", lambda credentials: {})
+
+    def check(address, **headers):
+        return client.post("/api/check-keys", json=KEYS, headers={"CF-Connecting-IP": address, **headers}).status_code
+
+    assert check("1.1.1.1") == 200
+    assert check("2.2.2.2") == 429  # ignored unless the host opts in
+    monkeypatch.setenv("CLIENT_IP_HEADER", "CF-Connecting-IP")
+    assert check("1.1.1.1") == 200
+    assert check("1.1.1.1", **{"X-Forwarded-For": "9.9.9.9"}) == 429
+    assert check("2.2.2.2") == 200
+
+
+def test_page_offers_exactly_the_supported_countries():
+    script = (web_app.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    block = script.split("const COUNTRIES = (")[1].split(")")[0]
+    assert set(re.findall(r"\b[a-z]{2}\b", block)) == SUPPORTED_COUNTRIES - {"uk"}

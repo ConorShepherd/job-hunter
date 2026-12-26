@@ -40,6 +40,7 @@ class JobListing:
     description: str
     id: str
     source: str
+    salary_text: str = ""  # as written in the listing, for sources without structured salaries
 
 
 class AdzunaError(RuntimeError):

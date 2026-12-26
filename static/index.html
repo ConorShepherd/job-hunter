@@ -27,7 +27,7 @@
 
     <section aria-labelledby="keys-heading">
       <h2 id="keys-heading">Your API keys</h2>
-      <p>Searches run on your own accounts, so you need an Anthropic key and at least one job board.</p>
+      <p>Searches run on your own accounts, so you need a key for each of these services.</p>
 
       <div class="field">
         <label for="anthropic_key">Anthropic key</label>
@@ -36,23 +36,10 @@
         <p class="status" id="status-anthropic" role="status"></p>
       </div>
 
-      <div class="pair">
-        <div class="field">
-          <label for="adzuna_app_id">Adzuna app ID</label>
-          <input id="adzuna_app_id" name="adzuna_app_id" type="password" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="field">
-          <label for="adzuna_app_key">Adzuna app key</label>
-          <input id="adzuna_app_key" name="adzuna_app_key" type="password" autocomplete="off" spellcheck="false">
-        </div>
-      </div>
-      <p class="hint">Free. <a href="https://developer.adzuna.com/signup" target="_blank" rel="noopener">Get Adzuna keys</a></p>
-      <p class="status" id="status-adzuna" role="status"></p>
-
       <div class="field">
-        <label for="serpapi_key">SerpApi key <span class="optional">optional with Adzuna</span></label>
+        <label for="serpapi_key">SerpApi key</label>
         <input id="serpapi_key" name="serpapi_key" type="password" autocomplete="off" spellcheck="false">
-        <p class="hint">Adds Google Jobs. Each search uses up to 15 of your SerpApi searches. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
+        <p class="hint">Searches Google Jobs. The free plan includes 250 searches a month, and each run here uses up to 15. <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Get a key</a></p>
         <p class="status" id="status-serpapi" role="status"></p>
       </div>
 
@@ -74,14 +61,11 @@
         <div class="field">
           <label for="country">Country</label>
           <select id="country" name="country"><option value="">From your CV</option></select>
+          <p class="hint">Google Jobs does not cover Australia or New Zealand.</p>
         </div>
         <div class="field">
           <label for="distance">Furthest commute, in miles</label>
           <input id="distance" name="distance" type="number" min="1" max="500" placeholder="25">
-        </div>
-        <div class="field">
-          <label for="salary_min">Lowest salary</label>
-          <input id="salary_min" name="salary_min" type="number" min="0" max="10000000" placeholder="From your CV">
         </div>
       </div>
       <label class="check"><input type="checkbox" name="remote_ok" value="yes" checked> Remote roles are fine</label>
@@ -92,7 +76,7 @@
       </div>
       <div class="field">
         <label for="notes">Anything else to consider</label>
-        <textarea id="notes" name="notes" rows="3" maxlength="1000" placeholder="For example: I want to move into product roles"></textarea>
+        <textarea id="notes" name="notes" rows="3" maxlength="1000" placeholder="For example: I want to move into product roles paying at least 60,000"></textarea>
       </div>
     </details>
 
@@ -106,10 +90,7 @@
   </form>
 
   <section id="results" aria-labelledby="results-heading" hidden>
-    <div class="results-head">
-      <h2 id="results-heading" tabindex="-1"></h2>
-      <a class="adzuna" id="adzuna-label" href="https://www.adzuna.co.uk/" target="_blank" rel="noopener">Jobs by Adzuna</a>
-    </div>
+    <h2 id="results-heading" tabindex="-1"></h2>
     <p id="titles" class="hint"></p>
     <p id="warnings" class="hint"></p>
     <div class="pair" id="controls">
@@ -121,7 +102,6 @@
         <label for="sort">Sort by</label>
         <select id="sort">
           <option value="score">Best match</option>
-          <option value="salary">Highest salary</option>
           <option value="company">Company</option>
         </select>
       </div>
@@ -133,7 +113,7 @@
   <footer>
     <h2>What happens to your data</h2>
     <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
-    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, salary and distance go to the job boards you use. Their own privacy policies apply.</p>
+    <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to SerpApi, which searches Google Jobs. Their own privacy policies apply.</p>
   </footer>
 </main>
 </body>
