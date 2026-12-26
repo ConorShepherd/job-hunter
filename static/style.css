@@ -57,8 +57,13 @@ button:disabled { opacity: .55; cursor: default; }
 .score { font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }
 .job h3 { font-size: 17px; line-height: 1.35; margin: 0 0 2px; overflow-wrap: anywhere; }
 .job p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600; vertical-align: 1px; }
+.seen, .seen .score, .seen a { color: var(--muted); }
+#new-count { margin: 4px 0; font-weight: 600; }
+#new-count:empty { display: none; }
 .meta { color: var(--muted); font-size: 14px; }
 footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+footer button.link { min-height: 0; font-size: inherit; }
 footer h2 { font-size: 16px; color: var(--text); }
 @media (max-width: 560px) {
   main { padding: 24px 16px 48px; }

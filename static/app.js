@@ -1,6 +1,8 @@
 "use strict";
 
 const STORAGE_KEY = "job-hunter";
+const SEEN_KEY = "job-hunter-seen";
+const MAX_SEEN = 5000; // a few hundred KB, well inside the browser's limit for one site
 const KEY_FIELDS = ["anthropic_key", "serpapi_key"];
 // Same list as SUPPORTED_COUNTRIES in google_jobs_search.py, without the duplicate "uk".
 const COUNTRIES = (
@@ -56,6 +58,51 @@ function forget() {
   save();
   for (const name of KEY_FIELDS) $(name).value = "";
   clearStatuses();
+}
+
+/* Jobs from earlier searches: this browser only, so the page can say which ones are new. */
+
+// Not the job id: Google Jobs can give the same job a different id in each search.
+function fingerprint(job) {
+  const location = job.location.replace(/\(\+\d+ others?\)/i, "");
+  return [job.title, job.company, location].map((text) => text.toLowerCase().replace(/\s+/g, " ").trim()).join("|");
+}
+
+function seenJobs() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(SEEN_KEY));
+    return Array.isArray(seen) ? seen : [];
+  } catch { return []; /* blocked or corrupt */ }
+}
+
+// Sets isNew on each job, then remembers them all. Returns false if there was nothing to compare with.
+function markNewJobs() {
+  const earlier = seenJobs();
+  const found = new Set(jobs.map(fingerprint));
+  if (earlier.length) {
+    const seen = new Set(earlier);
+    for (const job of jobs) job.isNew = !seen.has(fingerprint(job));
+  }
+  try {
+    // Jobs that keep appearing move to the end, so the oldest are the ones dropped.
+    const all = [...earlier.filter((key) => !found.has(key)), ...found];
+    if (all.length) localStorage.setItem(SEEN_KEY, JSON.stringify(all.slice(-MAX_SEEN)));
+  } catch { /* storage is blocked or full; the next search just has less to compare with */ }
+  showForgetSeen();
+  return earlier.length > 0;
+}
+
+function showForgetSeen() {
+  $("forget-seen").hidden = seenJobs().length === 0;
+}
+
+function forgetSeen() {
+  try { localStorage.removeItem(SEEN_KEY); } catch { /* blocked, so nothing was saved */ }
+  for (const job of jobs) delete job.isNew;
+  showNewCount(false);
+  renderJobs();
+  showForgetSeen();
+  $("forget-seen-done").textContent = "Forgotten.";
 }
 
 /* Checking keys */
@@ -186,7 +233,7 @@ function element(tag, className, text) {
 }
 
 function jobItem(job) {
-  const item = element("li", "job");
+  const item = element("li", job.isNew === false ? "job seen" : "job");
   const score = element("div", "score", job.score);
   score.setAttribute("aria-label", `Match score ${job.score} out of 100`);
   score.setAttribute("role", "img");
@@ -201,13 +248,15 @@ function jobItem(job) {
   } else {
     heading.textContent = job.title;
   }
-  const details = [job.salary_text, job.created && `Posted ${job.created}`].filter(Boolean).join(" · ");
+  if (job.isNew) heading.append(" ", element("span", "badge", "New"));
+  const details = [job.isNew === false && "Seen before", job.salary_text, job.created && `Posted ${job.created}`].filter(Boolean).join(" · ");
   body.append(heading, element("p", "", `${job.company}, ${job.location}`), element("p", "", job.rationale), element("p", "meta", details));
   item.append(score, body);
   return item;
 }
 
 const ORDER = {
+  new: (a, b) => Boolean(b.isNew) - Boolean(a.isNew) || b.score - a.score,
   score: (a, b) => b.score - a.score,
   company: (a, b) => a.company.localeCompare(b.company),
 };
@@ -221,10 +270,20 @@ function renderJobs() {
   $("no-match").hidden = shown.length > 0 || jobs.length === 0;
 }
 
+function showNewCount(compared) {
+  const count = jobs.filter((job) => job.isNew).length;
+  $("new-count").textContent = !compared || jobs.length === 0 ? ""
+    : count === 0 ? "Nothing new since your earlier searches in this browser."
+    : `${count} new since your earlier searches in this browser.`;
+  $("sort-new").disabled = !compared;
+  $("sort").value = compared ? "new" : "score";
+}
+
 function showResults(result) {
   jobs = result.jobs;
+  showNewCount(markNewJobs());
+  $("forget-seen-done").textContent = "";
   $("filter").value = "";
-  $("sort").value = "score";
   $("results-heading").textContent = jobs.length === 0 ? "No jobs found" : jobs.length === 1 ? "1 job" : `${jobs.length} jobs`;
   $("titles").textContent = (jobs.length ? "Searched for: " : "Try a wider commute or another location. Searched for: ") + result.titles.join(", ");
   $("warnings").textContent = result.warnings.length
@@ -240,7 +299,9 @@ form.addEventListener("change", save);
 $("cv").addEventListener("change", () => { $("cv-name").textContent = $("cv").files[0]?.name || "Choose a PDF"; });
 $("check-keys").addEventListener("click", checkKeys);
 $("forget").addEventListener("click", forget);
+$("forget-seen").addEventListener("click", forgetSeen);
 $("cancel").addEventListener("click", () => running?.abort());
 $("filter").addEventListener("input", renderJobs);
 $("sort").addEventListener("change", renderJobs);
 restore();
+showForgetSeen();

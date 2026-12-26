@@ -101,6 +101,7 @@
 
   <section id="results" aria-labelledby="results-heading" hidden>
     <h2 id="results-heading" tabindex="-1"></h2>
+    <p id="new-count"></p>
     <p id="titles" class="hint"></p>
     <p id="warnings" class="hint"></p>
     <div class="pair" id="controls">
@@ -111,6 +112,7 @@
       <div class="field">
         <label for="sort">Sort by</label>
         <select id="sort">
+          <option value="new" id="sort-new">New first, then best match</option>
           <option value="score">Best match</option>
           <option value="company">Company</option>
         </select>
@@ -123,6 +125,7 @@
   <footer>
     <h2>What happens to your data</h2>
     <p>Your keys and CV are sent to this site's server for each search, used in memory, and discarded when it ends. The server does not save or log them. "Remember" stores keys and preferences only in your browser, never your CV.</p>
+    <p>After each search, the title, company and location of every job found are saved in your browser, so the next search can show which jobs are new. This list is not sent to the server. <button type="button" id="forget-seen" class="link" hidden>Forget jobs I've seen</button> <span id="forget-seen-done" role="status"></span></p>
     <p>To run a search, your CV text, preferences and the job listings go to Anthropic. Job titles, location, country and distance go to SerpApi, which searches Google Jobs. Their own privacy policies apply.</p>
   </footer>
 </main>
